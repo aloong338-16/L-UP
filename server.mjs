@@ -2,6 +2,7 @@ import { createServer } from 'node:http';
 import { existsSync, mkdirSync, readFileSync, realpathSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path';
+import { createAI } from './ai.mjs';
 import { changeRoute, deleteCourse, listCourses, openLibrary, Problem, publish, routeLibrary, routeStudy, save, study, submit } from './library.mjs';
 
 const root = import.meta.dirname;
@@ -13,6 +14,8 @@ const files = new Map([
   ['/shared.js', ['public/shared.js', 'text/javascript']],
   ['/publisher.js', ['public/publisher.js', 'text/javascript']],
   ['/routes.js', ['public/routes.js', 'text/javascript']],
+  ['/ai.js', ['public/ai.js', 'text/javascript']],
+  ['/ai-endpoints.js', ['public/ai-endpoints.js', 'text/javascript']],
   ['/style.css', ['public/style.css', 'text/css']],
   ['/lucide.js', ['node_modules/lucide/dist/umd/lucide.min.js', 'text/javascript']],
 ]);
@@ -66,10 +69,11 @@ async function readJSON(req, limit = 16384) {
   }
 }
 
-export function createApp({ testDir, testing = false } = {}) {
+export function createApp({ testDir, testing = false, mock } = {}) {
   if (testing && !testDir) throw new Error('请指定独立临时测试目录');
   const paths = pathsFor(testDir);
   const libraries = new Map();
+  let ai;
   function library(isDemo) {
     if (!libraries.has(isDemo)) {
       const dir = paths[Number(isDemo)];
@@ -102,6 +106,12 @@ export function createApp({ testDir, testing = false } = {}) {
           return res.end(html.replace('<html ', '<html data-preview '));
         }
         return res.end(readFileSync(join(root, path)));
+      }
+      const aiPath = /^\/api\/ai(?:\/(general|search|policy)(?:\/(test|explain|models))?)?$/.exec(req.url);
+      if (aiPath) {
+        const body = req.method === 'GET' ? undefined : await readJSON(req);
+        ai ??= createAI(library(false), { testing: testDir !== undefined, mock });
+        return json(200, await ai(aiPath[1], aiPath[2], req.method, body));
       }
       if (req.method === 'POST' && ['/api/courses', '/api/courses/import'].includes(req.url)) {
         const body = await readJSON(req, 1024 * 1024);

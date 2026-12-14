@@ -1,0 +1,161 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { setup, simulate } from './helpers.mjs';
+
+export async function checkAI(page, capture) {
+  const sent = [];
+  const app = await setup((endpoint, options) => {
+    sent.push({ endpoint, ...(options.body && JSON.parse(options.body)) });
+    return simulate(endpoint, options);
+  });
+  try {
+    const { origin } = app;
+    await page.context().route(`${origin}/**`, route => route.continue());
+    const courses = JSON.parse(readFileSync(new URL('./fixtures/assessment.json', import.meta.url)));
+    const imported = await fetch(`${origin}/api/courses/import`, {
+      method: 'POST', headers: { Origin: origin, 'Content-Type': 'application/json' }, body: JSON.stringify(courses)
+    });
+    assert.equal(imported.status, 201);
+    const click = selector => page.locator(selector).click();
+    const has = (selector, hasText) => page.locator(selector, { hasText }).first().waitFor();
+    const open = () => click('[data-go="ai/"]');
+    const dialog = '#ai-dialog';
+    const confirm = () => click(`${dialog} [type=submit]`);
+    const close = () => click(`${dialog} .dialog-bar:last-child [data-dismiss]`);
+    const role = (name, op) => click(`[data-role=${name}] [data-op=${op}]`);
+    const probe = async (selector, accept = true) => {
+      let message;
+      page.once('dialog', dialog => {
+        message = dialog.message();
+        return accept ? dialog.accept() : dialog.dismiss();
+      });
+      await click(selector);
+      await page.waitForFunction(() => !document.querySelector('#ai-dialog').inert);
+      assert.match(message, selector === '#load-models' ? /\/v1\/models\n/ : /\/v1\/chat\/completions\n/);
+      if (accept) assert(message.includes(sent.at(-1).endpoint));
+    };
+    const config = async (name, model) => {
+      await role(name, 'edit');
+      assert.equal(await page.inputValue(`${dialog} [name=key]`), '');
+      await page.fill(`${dialog} [name=key]`, `fixture-${name}-credential`);
+      await probe('#load-models');
+      await has(`${dialog} #model-status`, '已读取');
+      await page.selectOption(`${dialog} [name=model]`, model);
+      if (model === 'tutor-lite') {
+        await probe('#test-model');
+        await has('#model-status', 'tutor-lite · 连接成功');
+        await capture('ai-models');
+      }
+      await confirm();
+      await has(`[data-role=${name}]`, model);
+    };
+    const limit = async n => {
+      await click('[data-op=policy]');
+      await page.check(`${dialog} [name=enabled]`);
+      await page.fill(`${dialog} [name=daily]`, String(n));
+      await confirm();
+      await has('.meter', `/ ${n} 次`);
+    };
+    await page.setViewportSize({ width: 1366, height: 880 });
+    await page.goto(`${origin}/#c-assess`);
+    await click('[name=answer][value="1"]');
+    await click('#explain');
+    await has(dialog, '请先配置通用 AI');
+    await confirm();
+    await has('#ai', '请补充通用 AI');
+    await role('general', 'edit');
+    assert(await page.isDisabled('#load-models'));
+    await close();
+    await limit(10);
+    await role('general', 'edit');
+    await page.fill(`${dialog} [name=key]`, 'demo-invalid');
+    await probe('#load-models', false);
+    assert.equal(sent.length, 0);
+    await probe('#load-models');
+    await has('#model-status', '服务认证失败');
+    await close();
+    await has('.meter', '1 / 10 次');
+    await has('[data-role=general]', '未配置');
+    await config('search', 'lookup');
+    await has('.notice', '请补充通用 AI');
+    assert(await page.isEnabled('[data-role=search] [data-op=test]'));
+    await role('search', 'test');
+    await close();
+    assert.equal(sent.length, 2);
+    await role('search', 'test');
+    await confirm();
+    await has(dialog, '未验证检索能力');
+    await close();
+    await config('general', 'tutor-lite');
+    await has('.meter', '5 / 10 次');
+    await has('.ai-history', '拉取模型');
+    await page.reload();
+    await has('[data-role=general]', '未声明检索能力');
+    assert(!(await page.content()).includes('fixture-general-credential'));
+    await capture('ai-settings');
+    await role('general', 'edit');
+    assert.equal(await page.inputValue(`${dialog} [name=key]`), '');
+    assert.equal(await page.inputValue(`${dialog} [name=model]`), 'tutor-lite');
+    await page.fill(`${dialog} [name=provider]`, '更换接收方');
+    assert.equal(await page.inputValue(`${dialog} [name=model]`), '');
+    await close();
+    await click('[data-go=library]');
+    await click('[data-course=c-assess]');
+    assert(await page.isChecked('[name=answer][value="1"]'));
+    await click('#explain');
+    await has(dialog, '模拟通用 AI');
+    await has(`${dialog} .recipient`, '/v1/chat/completions');
+    assert.equal(await page.inputValue(`${dialog} textarea`), courses[0].lessons[0].text);
+    const snippet = '仅发这段 <b>纯文本</b>';
+    await page.fill(`${dialog} textarea`, snippet);
+    await capture('ai-confirm');
+    await confirm();
+    await has(`${dialog} [role=status]`, snippet);
+    assert.equal(await page.locator(`${dialog} [role=status] b`).count(), 0);
+    await close();
+    assert.equal(sent.length, 6);
+    assert.equal(sent.at(-1).messages.at(-1).content, snippet);
+    assert.equal(sent.at(-1).model, 'tutor-lite');
+    assert.equal(sent.at(-1).endpoint, 'https://general.example.invalid/v1/chat/completions');
+    await open();
+    await limit(8);
+    await config('general', 'fault');
+    await click('[data-go=library]');
+    await click('[data-course=c-assess]');
+    await click('#explain');
+    await has(dialog, '模拟通用 AI');
+    await confirm();
+    await has(`${dialog} [role=alert]`, '服务认证失败');
+    assert(!(await page.content()).includes('fixture-general-credential'));
+    await close();
+    await click('#explain');
+    await has(dialog, '今日调用已达上限');
+    await close();
+    assert(await page.isChecked('[name=answer][value="1"]'));
+    assert.equal(await page.locator('.feedback').count(), 0);
+    await click('#submit-answer');
+    await has('.feedback', '第 1 次提交 · B · 回答正确');
+    await open();
+    await has('.meter', '8 / 8 次');
+    assert.equal(sent.length, 8);
+    assert(await page.isDisabled('[data-role=search] [data-op=test]'));
+    await page.setViewportSize({ width: 375, height: 812 });
+    await click('#theme');
+    await capture('ai-small');
+    await role('general', 'edit');
+    await capture('ai-edit-small');
+    await close();
+    await app.restart();
+    await page.reload();
+    await has('[data-role=general]', '需重新填写密钥');
+    await has('.meter', '8 / 8 次');
+    await role('general', 'remove');
+    await confirm();
+    await has('[data-role=general]', '未配置');
+    await has('[data-role=search]', 'lookup');
+    assert.equal(sent.length, 8);
+    console.log('通过：AI 拉取与选择模型、保存前测试、取消与拒发、讲解、脱敏、故障和超限保留草稿、本地判题、重启与移除');
+  } finally {
+    await app.cleanup();
+  }
+}

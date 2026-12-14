@@ -2,7 +2,8 @@ import { setup } from './helpers.mjs';
 import { readFileSync } from 'node:fs';
 
 const app = await setup();
-const fixture = process.argv.includes('--routes') ? 'routes' : process.argv.includes('--assessment') ? 'assessment' : null;
+const fixture = process.argv.includes('--routes') ? 'routes' :
+  process.argv.includes('--assessment') || process.argv.includes('--ai') ? 'assessment' : null;
 if (fixture) {
   try {
     const response = await fetch(`${app.origin}/api/courses/import`, {

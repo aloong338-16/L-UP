@@ -297,12 +297,58 @@ footer button { padding: 8px 10px; border-radius: 6px; font-size: 14px; }
 #route-dialog p { margin-top: 8px; color: var(--muted); }
 #route-dialog .danger { background: #b33431; }
 #route-dialog [role=alert] { background: var(--sand); padding: 12px 24px; font-size: 14px; }
+#ai, #ai-dialog { overflow-wrap: anywhere; }
+#ai-dialog { width: min(520px, 94%); }
+#ai-dialog button[hidden] { display: none; }
+#ai-dialog label[hidden] { display: none; }
+#ai-dialog details { margin-bottom: 14px; }
+#ai-dialog .model-tools { display: flex; align-items: center; gap: 12px; margin-bottom: 14px; flex-wrap: wrap; font-size: 14px; }
+#ai-dialog #model-status { margin: 0 0 14px; }
+#ai-dialog #model-status.warning { background: var(--sand); color: var(--danger); }
+#ai-dialog #manual-model { color: var(--green); }
+#ai-dialog select { min-width: 0; }
+#ai-dialog [role=alert], .ai-tip, #ai-dialog [role=status] {
+  padding: 12px; margin-top: 12px; background: var(--sky); border-radius: 6px; font-size: 14px;
+}
+#ai-dialog .ai-tip:first-child { margin: 0 0 16px; }
+#ai-dialog [role=alert] { background: var(--sand); color: var(--danger); }
+#ai-dialog [role=status] { white-space: pre-wrap; background: var(--mint); font-size: 15px; }
+.ai-layout { display: grid; grid-template-columns: minmax(0, 1fr) 32%; gap: 52px; margin: 32px 0 18px; }
+.ai-layout .heading, .ai-history .heading { margin-bottom: 12px; }
+.ai-layout h2, .ai-history h2 { font-size: 19px; }
+.ai-role { padding: 20px 0; border-top: 1px solid var(--line); }
+.ai-layout h2 + .ai-role { margin-top: 12px; }
+.ai-role h3, .ai-actions, .meter { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.ai-role h3 svg, .quota button, .meter b { color: var(--green); }
+.ai-role small { font-weight: 400; font-size: 13px; }
+.ai-role strong { font-size: 15px; font-weight: 600; }
+.ai-actions { margin-top: 14px; font-size: 14px; }
+.ai-actions button { min-height: 38px; }
+.recipient { display: block; margin: 3px 0 10px; }
+.quota { border-left: 1px solid var(--line); padding-left: 32px; }
+.quota .heading:first-child { padding-bottom: 12px; margin-bottom: 20px; border-bottom: 1px solid var(--line); }
+.quota button { gap: 6px; }
+.quota .heading:nth-child(2) { margin-bottom: 0; }
+.meter { justify-content: space-between; color: var(--muted); font-size: 14px; }
+.meter b { font-size: 26px; font-variant-numeric: tabular-nums; }
+.quota progress { display: block; accent-color: var(--green); width: 100%; height: 12px; margin: 8px 0 16px; }
+.ai-history ul { list-style: none; margin: 0; padding: 0; }
+.ai-history li {
+  display: grid; grid-template-columns: 175px 160px minmax(0, 1fr) 120px 76px; align-items: center;
+  font-size: 14px; gap: 12px; padding: 12px 0; border-top: 1px solid var(--line);
+}
+.ai-history time { justify-content: start; }
+.ai-history strong { text-align: right; }
+.ai-history .warning, #ai [data-op=remove]:hover { color: var(--danger); }
 @media (max-width: 960px) {
   .courses { grid-template-columns: minmax(0, 1fr); }
   .reader { grid-template-columns: 194px minmax(0, 1fr); gap: 20px; }
   article { padding: 0 22px 20px; }
   .stats > div { padding-left: 10%; }
-  nav { margin-left: 36px; gap: 24px; }
+  nav { margin-left: 24px; gap: 16px; }
+  .ai-layout { gap: 24px; }
+  .quota { padding-left: 20px; }
+  .ai-history li { grid-template-columns: 150px 134px minmax(0, 1fr) 90px 58px; }
   .route-layout { grid-template-columns: 180px minmax(0, 1fr); gap: 24px; }
 }
 @media (max-width: 740px) {
@@ -354,6 +400,18 @@ footer button { padding: 8px 10px; border-radius: 6px; font-size: 14px; }
   .route-steps strong { font-size: 15px; }
   .route-steps button { padding: 0 8px; gap: 4px; }
   .milestone { width: 28px; height: 28px; }
+  .ai-layout { grid-template-columns: minmax(0, 1fr); gap: 0; margin-top: 20px; }
+  .quota { order: -1; border: 0; padding: 0 0 24px; }
+  .quota .heading:first-child { margin-bottom: 10px; }
+  .ai-history li { grid-template-columns: minmax(0, 1fr) auto; gap: 4px; }
+  .ai-history time { grid-column: span 2; font-size: 13px; }
+  .ai-history li span:nth-child(3) { grid-row: 3; }
+  .ai-history li span:nth-child(4) { text-align: right; }
+}
+@media (max-width: 490px) {
+  nav:has([data-go="ai/"]) { gap: 10px; font-size: 13px; margin: 0 auto; }
+  .bar:has([data-go="ai/"]) .brand span { display: none; }
+  .bar:has([data-go="ai/"]) .tools { margin-left: 0; }
 }
 @media (max-width: 390px) {
   .brand span, time svg { display: none; }
@@ -363,5 +421,6 @@ footer button { padding: 8px 10px; border-radius: 6px; font-size: 14px; }
 }
 @media (max-width: 350px) {
   nav { font-size: 13px; gap: 7px; margin-left: 9px; }
+  nav:has([data-go="ai/"]) { gap: 6px; font-size: 12px; }
   .route-steps button svg { display: none; }
 }

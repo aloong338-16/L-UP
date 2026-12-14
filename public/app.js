@@ -1,6 +1,7 @@
 import { openPublisher } from './publisher.js';
 import { escape, icon, request } from './shared.js';
 import { renderRoutes } from './routes.js';
+import { renderAI, explainLesson } from './ai.js';
 
 const bar = document.querySelector('#bar');
 const page = document.querySelector('#page');
@@ -31,6 +32,7 @@ function renderHeader() {
       <button data-go="home" class="${view === 'home' ? 'active' : ''}">${icon('house')}学习首页</button>
       <button data-go="library" class="${view === 'library' || (session && !routeId) ? 'active' : ''}">${icon('library-big')}课程库</button>
       ${demo ? '' : `<button data-go="routes/${routeId ?? ''}" class="${view === 'routes' || routeId ? 'active' : ''}">${icon('route')}学习路线</button>`}
+      ${demo ? '' : `<button data-go="ai/" class="${view === 'ai' ? 'active' : ''}">${icon('settings-2')}AI 设置</button>`}
     </nav>
     <div class="tools">
       <span class="mode">${demo || preview ? icon('flask-conical') : '<b></b>'}${mode}</span>
@@ -270,6 +272,7 @@ function renderStudy() {
     </aside>
     <article>
       <div class="toolbar"><span>第 ${index + 1} 节 / 共 ${lessons.length} 节</span>
+        ${demo ? '' : `<button id="explain" title="AI 讲解" aria-label="AI 讲解">${icon('message-circle-question')}</button>`}
         <span role="status" id="status"></span>
         <button id="save" title="手动保存" aria-label="手动保存">${icon('save')}</button>
       </div>
@@ -474,6 +477,7 @@ async function navigate(target, nextDemo = demo, notice = '', makeup = false) {
     if (session && !(await flush(session))) return;
     // A slash keeps the route namespace separate from valid course IDs such as "routes".
     const path = !nextDemo && /^routes\/(?:([a-f0-9-]{36})(?:\/([\w-]+))?)?$/.exec(target);
+    const ai = !nextDemo && target === 'ai/' ? await request('/api/ai') : null;
     const catalog = path && !path[2] ? await request('/api/routes') : null;
     const nextCourses = catalog?.courses ?? await request(`${base(nextDemo)}/courses`);
     const course = nextCourses.find(c => c.id === (path ? path[2] : target));
@@ -483,7 +487,7 @@ async function navigate(target, nextDemo = demo, notice = '', makeup = false) {
     demo = nextDemo;
     courses = nextCourses;
     routeId = catalog ? (catalog.routes.find(r => r.id === path[1]) ?? catalog.routes[0])?.id : path?.[1];
-    view = course ? 'study' : catalog ? 'routes' : target === 'library' ? 'library' : 'home';
+    view = course ? 'study' : catalog ? 'routes' : ai ? 'ai' : target === 'library' ? 'library' : 'home';
     session = course ? newSession(course.id, data) : null;
     retry = null;
     alertBox.hidden = true;
@@ -496,13 +500,14 @@ async function navigate(target, nextDemo = demo, notice = '', makeup = false) {
       }
       renderStudy();
     } else if (catalog) renderRoutes(page, catalog, routeId, notice, navigate);
+    else if (ai) renderAI(page, ai);
     else renderLibrary(notice);
     lucide.createIcons();
     scrollTo(0, session?.progress.value.offset ?? 0);
     // A shorter layout can clamp the restored offset. Opening it is not a new edit.
     if (session) session.restoredOffset = Math.round(scrollY);
     if (makeup) page.querySelector('[data-point=exercise]')?.scrollIntoView({ block: 'center' });
-    const hash = catalog ? `routes/${routeId ?? ''}` : path ? target : `${demo ? 'demo/' : ''}${course?.id ?? view}`;
+    const hash = catalog ? `routes/${routeId ?? ''}` : path || ai ? target : `${demo ? 'demo/' : ''}${course?.id ?? view}`;
     history.replaceState(null, '', `#${hash}`);
   } catch (error) {
     retry = () => navigate(target, nextDemo, notice, makeup);
@@ -534,6 +539,7 @@ document.addEventListener('click', event => {
   else if (go === 'demo' || go === 'exit') navigate('home', go === 'demo');
   else if (go || course) navigate(go || course, demo, '', button.hasAttribute('data-makeup'));
   else if (button.id === 'submit-answer') submitAnswer();
+  else if (button.id === 'explain') explainLesson(session.current.text, navigate);
   else if (button.id === 'save') {
     if (session.error) return showFailure(session);
     flush(session);

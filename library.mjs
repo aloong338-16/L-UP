@@ -10,7 +10,7 @@ export class Problem extends Error {
   }
 }
 
-function transaction(db, action) {
+export function transaction(db, action) {
   db.exec('BEGIN IMMEDIATE');
   try {
     const result = action();
@@ -26,12 +26,12 @@ function invalid(path, message) {
   throw new Problem(400, `${path}：${message}`);
 }
 
-function fields(value, path, allowed) {
+export function fields(value, path, allowed) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) invalid(path, '需要 JSON 对象');
   if (Object.keys(value).some(key => !allowed.includes(key))) invalid(path, '含有不支持的字段');
 }
 
-function text(value, path, max) {
+export function text(value, path, max) {
   if (typeof value !== 'string' || !value.trim() || !value.isWellFormed() ||
       value.includes('\0') || value.length > max * 2 || [...value].length > max) {
     invalid(path, `需要非空文本，最多 ${max} 个字符`);
