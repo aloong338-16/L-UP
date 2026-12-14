@@ -2,7 +2,7 @@ import { createServer } from 'node:http';
 import { existsSync, mkdirSync, readFileSync, realpathSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path';
-import { deleteCourse, listCourses, openLibrary, Problem, publish, save, study, submit } from './library.mjs';
+import { changeRoute, deleteCourse, listCourses, openLibrary, Problem, publish, routeLibrary, routeStudy, save, study, submit } from './library.mjs';
 
 const root = import.meta.dirname;
 const personal = join(process.env.LOCALAPPDATA || join(homedir(), '.local', 'share'), 'L-UP');
@@ -10,7 +10,9 @@ const demo = join(tmpdir(), 'L-UP-experience');
 const files = new Map([
   ['/', ['public/index.html', 'text/html']],
   ['/app.js', ['public/app.js', 'text/javascript']],
+  ['/shared.js', ['public/shared.js', 'text/javascript']],
   ['/publisher.js', ['public/publisher.js', 'text/javascript']],
+  ['/routes.js', ['public/routes.js', 'text/javascript']],
   ['/style.css', ['public/style.css', 'text/css']],
   ['/lucide.js', ['node_modules/lucide/dist/umd/lucide.min.js', 'text/javascript']],
 ]);
@@ -109,6 +111,17 @@ export function createApp({ testDir, testing = false } = {}) {
       if (req.method === 'DELETE' && deletion) {
         const body = await readJSON(req, 1024 * 1024);
         return json(200, deleteCourse(library(false), deletion[1], body));
+      }
+      const routes = /^\/api\/routes(?:\/([\da-f-]{36})(?:\/versions\/([\w-]{1,64})\/study)?)?$/.exec(req.url);
+      if (routes) {
+        const [, id, version] = routes;
+        if (req.method === 'GET' && !id) return json(200, routeLibrary(library(false)));
+        if (req.method === 'GET' && version) return json(200, routeStudy(library(false), id, version));
+        if (!version && (id ? ['PUT', 'DELETE'].includes(req.method) : req.method === 'POST')) {
+          const body = await readJSON(req, 32768);
+          return json(id ? 200 : 201, changeRoute(library(false), id, body, req.method));
+        }
+        throw new Problem(405, '请求方法无效');
       }
       const match = /^\/api(\/demo)?\/(courses|versions\/([\w-]+)\/(study|progress|drafts\/[\w-]+|attempts\/[\w-]+))$/.exec(req.url);
       if (!match) throw new Problem(404, '找不到资源');

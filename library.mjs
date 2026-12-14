@@ -1,5 +1,6 @@
 import { DatabaseSync } from 'node:sqlite';
 import { readFileSync } from 'node:fs';
+import { randomUUID } from 'node:crypto';
 
 export class Problem extends Error {
   constructor(status, message, current) {
@@ -154,6 +155,15 @@ export function openLibrary(file, demo) {
           version TEXT REFERENCES course_version(id), stage INTEGER NOT NULL,
           passed INTEGER NOT NULL, rule TEXT NOT NULL, PRIMARY KEY (version, stage)
         );
+        CREATE TABLE IF NOT EXISTS route (
+          id TEXT PRIMARY KEY, title TEXT NOT NULL, active INTEGER NOT NULL, revision INTEGER NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS route_step (
+          route TEXT NOT NULL REFERENCES route(id) ON DELETE CASCADE,
+          position INTEGER NOT NULL, version TEXT NOT NULL REFERENCES course_version(id),
+          requirement TEXT NOT NULL, PRIMARY KEY (route, position), UNIQUE (route, version)
+        );
+        CREATE INDEX IF NOT EXISTS route_version ON route_step(version);
       `);
       const kind = demo ? 'demo' : 'personal';
       const existing = db.prepare('SELECT kind FROM library').get();
@@ -177,7 +187,9 @@ export function listCourses(db, courseId = null) {
     SELECT v.id, v.course, v.title, v.category, v.symbol, v.lessons,
       (SELECT coalesce(sum(revision), 0) FROM state WHERE version=v.id) AS changes,
       (SELECT count(*) FROM attempt WHERE version=v.id) AS submissions,
-      (SELECT count(*) FROM pass_record WHERE version=v.id) AS passed,
+      (SELECT json_group_array(stage) FROM pass_record WHERE version=v.id AND rule=?) AS passes,
+      (SELECT json_group_array(r.title) FROM route_step s JOIN route r ON r.id=s.route
+        WHERE s.version=v.id) AS referencesJson,
       pub.source, pub.published, p.value,
       (SELECT max(updated) FROM state WHERE version=v.id) AS updated, (SELECT count(*) FROM state d
         WHERE d.version=v.id AND d.resource!='progress' AND d.value!='null') AS drafts
@@ -185,9 +197,14 @@ export function listCourses(db, courseId = null) {
     LEFT JOIN publication pub ON pub.version=v.id
     WHERE ? IS NULL OR v.course=?
     ORDER BY v.rowid
-  `).all(courseId, courseId).map(({ value, lessons, ...course }) => {
+  `).all(rule, courseId, courseId).map(({ value, lessons, passes, referencesJson, ...course }) => {
     const items = JSON.parse(lessons);
-    return { ...course, total: items.length, stages: stagesFor(items).length, progress: JSON.parse(value) };
+    const stages = stagesFor(items);
+    const passed = new Set(JSON.parse(passes));
+    return { ...course, total: items.length, stages: stages.length, progress: JSON.parse(value),
+      passed: stages.filter(s => passed.has(s.number)).length,
+      pendingStage: stages.find(s => !passed.has(s.number))?.number ?? null,
+      routes: JSON.parse(referencesJson) };
   });
 }
 
@@ -207,6 +224,8 @@ export function deleteCourse(db, course, body) {
     })) {
       throw new Problem(409, '课程或学习记录已变化，请刷新课程库后重新确认');
     }
+    const linked = new Set(selected.flatMap(item => item.routes));
+    if (linked.size) throw new Problem(409, `请先从以下路线移除所选版本：${[...linked].join('、')}`);
     const clearPasses = db.prepare('DELETE FROM pass_record WHERE version=?');
     const clearAttempts = db.prepare('DELETE FROM attempt WHERE version=?');
     const clearState = db.prepare('DELETE FROM state WHERE version=?');
@@ -220,6 +239,76 @@ export function deleteCourse(db, course, body) {
       remove.run(course, id);
     }
     return { deleted: selected.map(item => item.id) };
+  });
+}
+
+export function routeLibrary(db) {
+  const courses = listCourses(db);
+  const byVersion = new Map(courses.map(c => [c.id, c]));
+  const steps = db.prepare('SELECT version, requirement FROM route_step WHERE route=? ORDER BY position');
+  const routes = db.prepare('SELECT * FROM route ORDER BY rowid').all().map(row => {
+    const items = steps.all(row.id).map(({ version, requirement }) => {
+      const course = byVersion.get(version);
+      const met = requirement === 'reading' ? course.progress?.completed === true :
+        requirement === 'assessment' && course.stages > 0 && !course.pendingStage;
+      return { version, requirement, met };
+    });
+    // Independent passes ahead of a gap count only after that gap closes.
+    const next = items.findIndex(item => !item.met);
+    return { ...row, active: Boolean(row.active), steps: items, next };
+  });
+  return { courses, routes };
+}
+
+export function routeStudy(db, id, version) {
+  const route = routeLibrary(db).routes.find(item => item.id === id);
+  if (!route?.active) throw new Problem(409, '路线已退出或删除，请重新选择路线');
+  const index = route.steps.findIndex(item => item.version === version);
+  if (index < 0 || (route.next !== -1 && index > route.next)) {
+    throw new Problem(403, '该版本不在路线中或尚未解锁，请重新查看路线');
+  }
+  return study(db, version);
+}
+
+export function changeRoute(db, id, body, method) {
+  const creating = method === 'POST';
+  const removing = method === 'DELETE';
+  fields(body, '路线', creating ? ['title', 'steps'] :
+    removing ? ['revision'] : ['revision', 'title', 'steps', 'active']);
+  return transaction(db, () => {
+    if (creating) id = randomUUID();
+    else {
+      const current = db.prepare('SELECT revision FROM route WHERE id=?').get(id);
+      if (!current || body.revision !== current.revision) {
+        throw new Problem(409, '路线已变化或删除，请刷新后重新确认');
+      }
+    }
+    if (removing) {
+      db.prepare('DELETE FROM route WHERE id=?').run(id);
+      return { deleted: id };
+    }
+    const title = text(body.title, '路线名称', 100).trim();
+    const { steps, active = true } = body;
+    if (!creating && typeof body.active !== 'boolean') invalid('路线', '请确认是否加入路线');
+    if (!Array.isArray(steps) || !steps.length || steps.length > 100) invalid('路线', '请选择 1 至 100 个课程版本');
+    if (creating) db.prepare('INSERT INTO route VALUES (?, ?, 1, 1)').run(id, title);
+    else {
+      db.prepare('UPDATE route SET title=?, active=?, revision=revision+1 WHERE id=?').run(title, Number(active), id);
+      db.prepare('DELETE FROM route_step WHERE route=?').run(id);
+    }
+    const insert = db.prepare('INSERT INTO route_step VALUES (?, ?, ?, ?)');
+    const used = new Set();
+    for (const [i, item] of steps.entries()) {
+      const at = `第 ${i + 1} 步`;
+      fields(item, at, ['version', 'published', 'requirement']);
+      identifier(item.version, at, used);
+      const { lessons, published } = versionFor(db, item.version);
+      if (published !== item.published) throw new Problem(409, `${at}课程版本已变化，请刷新后重新选择`);
+      const required = stagesFor(lessons).length ? 'assessment' : 'reading';
+      if (item.requirement !== required) invalid(at, required === 'assessment' ? '须通过全部阶段考核' : '请确认以完成阅读为条件');
+      insert.run(id, i, item.version, required);
+    }
+    return { id };
   });
 }
 

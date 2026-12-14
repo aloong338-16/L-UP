@@ -258,11 +258,52 @@ input { width: 16px; height: 16px; margin: 0; }
 footer button { padding: 8px 10px; border-radius: 6px; font-size: 14px; }
 #alert { position: sticky; top: var(--top); z-index: 4; padding: 14px; background: var(--sand); text-align: center; overflow-wrap: anywhere; }
 #alert button { margin-left: 14px; color: var(--green); text-decoration: underline; }
+.route-empty > svg { width: 74px; height: 74px; color: var(--green); stroke-width: 1.3; }
+.route-empty button { margin-top: 12px; }
+.route-layout, #route-dialog { overflow-wrap: anywhere; }
+.route-layout { display: grid; grid-template-columns: 236px minmax(0, 1fr); gap: 36px; margin-top: 22px; }
+.route-list { display: grid; align-content: start; gap: 6px; }
+.route-list button { display: grid; justify-content: stretch; text-align: left; gap: 4px; padding: 13px 16px; border-radius: 6px; }
+.route-list button:hover, .route-list button[aria-pressed=true] { background: var(--mint); color: var(--green); }
+.route-list small, .route-layout li small, .route-order small { display: block; font-size: 13px; }
+.route-detail .heading { margin: 6px 0 12px; }
+.route-tools, .route-status, .route-steps li, .route-order li, .route-picker { display: flex; align-items: center; gap: 12px; }
+.route-tools { color: var(--muted); gap: 16px; font-size: 14px; }
+.route-tools button { min-height: 34px; gap: 6px; }
+.route-tools svg { width: 17px; }
+.route-tools [data-action=remove]:hover, .route-tools [data-move=remove]:hover { color: var(--danger); }
+.route-status { color: var(--green); gap: 8px; font-weight: 600; }
+.route-steps, .route-order { list-style: none; margin: 16px 0 0; padding: 0; }
+.route-steps li { padding: 20px 0; gap: 18px; border-top: 1px solid var(--line); }
+.route-steps strong { font-size: 17px; }
+.route-steps small { margin-top: 3px; }
+.route-steps .waiting, .locked { color: var(--muted); }
+.route-steps button, .locked { flex: none; margin-left: auto; font-size: 14px; }
+.review { color: var(--green); }
+.milestone {
+  display: grid; place-items: center; flex: none; width: 36px; height: 36px; border-radius: 50%;
+  background: var(--paper); color: var(--muted); border: 1px solid var(--line); font-weight: 650;
+}
+.current .milestone { background: #007c6c; color: white; border: none; }
+.done .milestone { background: var(--mint); color: var(--green); border: none; }
+.route-picker { margin-bottom: 22px; }
+.route-picker button { flex: none; }
+.route-order { margin-top: 8px; }
+.route-order li { justify-content: space-between; border-top: 1px solid var(--line); padding: 12px 0; }
+.route-order .route-tools { gap: 4px; }
+.route-order button, [data-action=remove] { width: 34px; border-radius: 5px; }
+.route-order button:hover:not(:disabled) { background: var(--bg); }
+.route-order .stage-break { margin: 6px 0 0; }
+#route-dialog p { margin-top: 8px; color: var(--muted); }
+#route-dialog .danger { background: #b33431; }
+#route-dialog [role=alert] { background: var(--sand); padding: 12px 24px; font-size: 14px; }
 @media (max-width: 960px) {
   .courses { grid-template-columns: minmax(0, 1fr); }
   .reader { grid-template-columns: 194px minmax(0, 1fr); gap: 20px; }
   article { padding: 0 22px 20px; }
   .stats > div { padding-left: 10%; }
+  nav { margin-left: 36px; gap: 24px; }
+  .route-layout { grid-template-columns: 180px minmax(0, 1fr); gap: 24px; }
 }
 @media (max-width: 740px) {
   :root { --top: 60px; }
@@ -306,10 +347,21 @@ footer button { padding: 8px 10px; border-radius: 6px; font-size: 14px; }
   .switch button { padding: 6px; font-size: 14px; gap: 5px; color: var(--green); }
   article { padding: 0 15px 16px; }
   footer button { gap: 2px; padding: 5px 1px; }
+  .route-layout { grid-template-columns: minmax(0, 1fr); gap: 18px; }
+  .route-list { display: flex; overflow: auto; }
+  .route-list button { flex: none; max-width: 80%; padding: 8px 12px; }
+  .route-steps li { gap: 10px; padding: 14px 0; }
+  .route-steps strong { font-size: 15px; }
+  .route-steps button { padding: 0 8px; gap: 4px; }
+  .milestone { width: 28px; height: 28px; }
 }
 @media (max-width: 390px) {
   .brand span, time svg { display: none; }
   nav { margin-left: 12px; gap: 10px; }
   .tools { gap: 5px; }
   time { font-size: 11px; }
+}
+@media (max-width: 350px) {
+  nav { font-size: 13px; gap: 7px; margin-left: 9px; }
+  .route-steps button svg { display: none; }
 }

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { chromium } from 'playwright';
 import { setup } from './helpers.mjs';
+import { checkRoutes } from './routes.browser.mjs';
 
 const app = await setup();
 let browser;
@@ -23,7 +24,7 @@ try {
   const capture = async name => {
     assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
     if (process.env.LUP_SCREENSHOTS) {
-      await page.screenshot({ path: `tmp/${process.env.LUP_SCREENSHOTS === 'm03a' ? 'm03a/' : ''}${name}.png`, animations: 'disabled' });
+      await page.screenshot({ path: `tmp/${['m03a', 'm03b'].includes(process.env.LUP_SCREENSHOTS) ? `${process.env.LUP_SCREENSHOTS}/` : ''}${name}.png`, animations: 'disabled' });
     }
   };
   const answer = n => `input[value="${n}"]`;
@@ -551,6 +552,14 @@ try {
     console.log('通过：同课多版本、独立草稿、取消已读、纯文本渲染、窄屏深色模式、长目录恢复、无外部请求或页面异常');
   } finally {
     await second.cleanup();
+  }
+  const routes = await setup();
+  try {
+    await context.route(`${routes.origin}/**`, route => route.continue());
+    await checkRoutes(routes, page, capture);
+    assert.deepEqual(errors, []);
+  } finally {
+    await routes.cleanup();
   }
 } finally {
   await browser?.close();

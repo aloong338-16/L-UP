@@ -1,11 +1,10 @@
 import { openPublisher } from './publisher.js';
+import { escape, icon, request } from './shared.js';
+import { renderRoutes } from './routes.js';
 
 const bar = document.querySelector('#bar');
 const page = document.querySelector('#page');
 const alertBox = document.querySelector('#alert');
-const icon = name => `<i data-lucide="${name}" aria-hidden="true"></i>`;
-const escape = value => String(value).replace(/[&<>"']/g, char =>
-  ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]);
 const pad = n => String(n).padStart(2, '0');
 const base = demo => demo ? '/api/demo' : '/api';
 const date = new Intl.DateTimeFormat('zh-CN', {
@@ -14,22 +13,13 @@ const date = new Intl.DateTimeFormat('zh-CN', {
 let demo = false;
 let courses = [];
 let view = 'home';
+let routeId;
 let session;
 let switching = false;
 let retry;
 let dark = localStorage.getItem('theme') === 'dark';
 document.documentElement.classList.toggle('dark', dark);
 history.scrollRestoration = 'manual';
-
-async function request(url, body, method = 'PUT') {
-  const response = await fetch(url, {
-    signal: AbortSignal.timeout(10000),
-    ...(body && { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
-  });
-  const data = await response.json();
-  if (!response.ok) throw Object.assign(new Error(data.message), { status: response.status, current: data.current });
-  return data;
-}
 
 function renderHeader() {
   const preview = document.documentElement.hasAttribute('data-preview');
@@ -39,7 +29,8 @@ function renderHeader() {
     <button class="brand" data-go="home"><span>${icon('book-open')}</span>L-UP</button>
     <nav>
       <button data-go="home" class="${view === 'home' ? 'active' : ''}">${icon('house')}学习首页</button>
-      <button data-go="library" class="${view !== 'home' ? 'active' : ''}">${icon('library-big')}课程库</button>
+      <button data-go="library" class="${view === 'library' || (session && !routeId) ? 'active' : ''}">${icon('library-big')}课程库</button>
+      ${demo ? '' : `<button data-go="routes/${routeId ?? ''}" class="${view === 'routes' || routeId ? 'active' : ''}">${icon('route')}学习路线</button>`}
     </nav>
     <div class="tools">
       <span class="mode">${demo || preview ? icon('flask-conical') : '<b></b>'}${mode}</span>
@@ -116,6 +107,10 @@ function confirmDeletion(id) {
   const all = () => scope.hidden || scope.querySelector('[value=course]').checked;
   const targets = () => all() ? versions : [selected];
   function update() {
+    const linked = new Set(targets().flatMap(item => item.routes));
+    error.hidden = !linked.size;
+    error.textContent = `请先从以下路线移除所选版本：${[...linked].join('、')}`;
+    confirm.disabled = linked.size > 0;
     dialog.querySelector('#delete-list').innerHTML = targets().map(item =>
       `<li>版本 ${escape(item.id)} · ${item.total} 节 · ${item.progress ? `已读 ${item.progress.read.length} 节` : '未开始'} · ${item.drafts} 道草稿${item.stages ? ` · ${item.submissions} 次提交 · ${item.passed} 个阶段已通过` : ''}</li>`
     ).join('');
@@ -259,15 +254,17 @@ function renderStudy() {
   const passed = stage?.passed && stage === session.stages.at(-1);
   const history = session.attempts.filter(a => a.question === exercise?.id);
   const hint = choice !== null ? '草稿 · 未提交' : history.length ? '已提交' : '单选题';
+  const returnTo = routeId ? `routes/${routeId}` : 'library';
+  const returnLabel = routeId ? '返回学习路线' : '返回课程库';
   document.title = `${current.title} · ${course.title} · L-UP`;
   page.innerHTML = `<div class="reader">
     <aside>
-      <button class="back" data-go="library">${icon('arrow-left')}返回课程库</button>
+      <button class="back" data-go="${returnTo}">${icon('arrow-left')}${returnLabel}</button>
       <h2>${escape(course.title)}</h2>
       ${demo ? '' : `<small class="version">版本 ${escape(id)}</small>`}
       <div class="caption">课程目录 <span>已读 ${read.length} / ${lessons.length}</span></div>
       <div class="chapters">${lessons.map((lesson, i) => chapter(lesson, i, index, read)).join('')}</div>
-      ${courses.length > 1 ? `<div class="switch"><div class="caption">切换课程</div>
+      ${courses.length > 1 ? `<div class="switch"><div class="caption">${routeId ? '单独学习其他课程' : '切换课程'}</div>
       ${courses.filter(c => c.id !== id).map(c => `<button data-course="${escape(c.id)}">
         ${icon('book-open')}<span>${escape(c.title)}${demo ? '' : `<small>版本 ${escape(c.id)}</small>`}</span>${icon('chevron-right')}</button>`).join('')}</div>` : ''}
     </aside>
@@ -296,7 +293,7 @@ function renderStudy() {
         ${completed ? `<strong>${icon('book-open-check')}阅读已完成</strong>` :
           read.length === lessons.length ? `<span>已读完全部 ${lessons.length} 节</span><button class="primary" id="complete">${icon('check')}完成阅读</button>` :
           `<span>已读 ${read.length} / ${lessons.length} 节</span>`}
-        ${completed || passed ? `<button data-go="library">返回课程库 ${icon('arrow-right')}</button>` : ''}
+        ${completed || passed ? `<button data-go="${returnTo}">${returnLabel} ${icon('arrow-right')}</button>` : ''}
       </div>` : ''}
     </article>
   </div>`;
@@ -421,7 +418,7 @@ function resolveError(action) {
       if (s.stages.length) {
         s.error = null;
         alertBox.hidden = true;
-        return navigate(s.id);
+        return navigate(routeId ? `routes/${routeId}/${s.id}` : s.id);
       }
       renderStudy();
       lucide.createIcons();
@@ -459,7 +456,7 @@ async function submitAnswer() {
       showFailure(s);
     } else {
       alertBox.innerHTML = `${error.status === 409 ? escape(error.message) : '无法确认提交结果。请重试提交或重新打开课程核对记录。'}
-        <button data-course="${escape(s.id)}">重新打开课程</button>`;
+        <button data-go="${routeId ? `routes/${routeId}/` : ''}${escape(s.id)}">重新打开课程</button>`;
       alertBox.hidden = false;
     }
   } finally {
@@ -469,32 +466,49 @@ async function submitAnswer() {
   }
 }
 
-async function navigate(target, nextDemo = demo, notice = '') {
+async function navigate(target, nextDemo = demo, notice = '', makeup = false) {
   if (switching) return;
   switching = true;
   page.inert = true;
   try {
     if (session && !(await flush(session))) return;
-    const nextCourses = await request(`${base(nextDemo)}/courses`);
-    const course = nextCourses.find(c => c.id === target);
-    const data = course && await request(`${base(nextDemo)}/versions/${course.id}/study`);
+    // A slash keeps the route namespace separate from valid course IDs such as "routes".
+    const path = !nextDemo && /^routes\/(?:([a-f0-9-]{36})(?:\/([\w-]+))?)?$/.exec(target);
+    const catalog = path && !path[2] ? await request('/api/routes') : null;
+    const nextCourses = catalog?.courses ?? await request(`${base(nextDemo)}/courses`);
+    const course = nextCourses.find(c => c.id === (path ? path[2] : target));
+    const source = path ? `/api/routes/${path[1]}` : base(nextDemo);
+    if (path?.[2] && !course) throw Object.assign(new Error('课程已删除，请重新查看路线'), { status: 404 });
+    const data = course && await request(`${source}/versions/${course.id}/study`);
     demo = nextDemo;
     courses = nextCourses;
-    view = course ? 'study' : target === 'library' ? 'library' : 'home';
+    routeId = catalog ? (catalog.routes.find(r => r.id === path[1]) ?? catalog.routes[0])?.id : path?.[1];
+    view = course ? 'study' : catalog ? 'routes' : target === 'library' ? 'library' : 'home';
     session = course ? newSession(course.id, data) : null;
     retry = null;
     alertBox.hidden = true;
     renderHeader();
-    if (session) renderStudy();
+    if (session) {
+      if (makeup) {
+        const stage = data.stages.find(s => !s.passed);
+        const pending = data.lessons.find(l => stage?.questions.includes(l.exercise?.id) && !stage.correct.includes(l.exercise.id));
+        if (pending) position({ lesson: pending.id, point: 'exercise', offset: 0 });
+      }
+      renderStudy();
+    } else if (catalog) renderRoutes(page, catalog, routeId, notice, navigate);
     else renderLibrary(notice);
     lucide.createIcons();
     scrollTo(0, session?.progress.value.offset ?? 0);
     // A shorter layout can clamp the restored offset. Opening it is not a new edit.
     if (session) session.restoredOffset = Math.round(scrollY);
-    history.replaceState(null, '', `#${demo ? 'demo/' : ''}${course?.id ?? view}`);
-  } catch {
-    retry = () => navigate(target, nextDemo, notice);
-    alertBox.innerHTML = '暂时无法打开学习库，请检查本地服务。<button id="retry">重试</button>';
+    if (makeup) page.querySelector('[data-point=exercise]')?.scrollIntoView({ block: 'center' });
+    const hash = catalog ? `routes/${routeId ?? ''}` : path ? target : `${demo ? 'demo/' : ''}${course?.id ?? view}`;
+    history.replaceState(null, '', `#${hash}`);
+  } catch (error) {
+    retry = () => navigate(target, nextDemo, notice, makeup);
+    alertBox.innerHTML = [403, 404, 409].includes(error.status) && target.startsWith('routes/') ?
+      `${escape(error.message)}<button data-go="routes/">查看路线</button>` :
+      '暂时无法打开学习库，请检查本地服务。<button id="retry">重试</button>';
     alertBox.hidden = false;
   } finally {
     switching = false;
@@ -518,7 +532,7 @@ document.addEventListener('click', event => {
   else if (publish) openPublisher(publish === 'import', notice => navigate('library', false, notice));
   else if (resolve) resolveError(resolve);
   else if (go === 'demo' || go === 'exit') navigate('home', go === 'demo');
-  else if (go || course) navigate(go || course);
+  else if (go || course) navigate(go || course, demo, '', button.hasAttribute('data-makeup'));
   else if (button.id === 'submit-answer') submitAnswer();
   else if (button.id === 'save') {
     if (session.error) return showFailure(session);

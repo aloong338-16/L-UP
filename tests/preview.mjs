@@ -2,13 +2,14 @@ import { setup } from './helpers.mjs';
 import { readFileSync } from 'node:fs';
 
 const app = await setup();
-if (process.argv.includes('--assessment')) {
+const fixture = process.argv.includes('--routes') ? 'routes' : process.argv.includes('--assessment') ? 'assessment' : null;
+if (fixture) {
   try {
     const response = await fetch(`${app.origin}/api/courses/import`, {
       method: 'POST', headers: { Origin: app.origin, 'Content-Type': 'application/json' },
-      body: readFileSync(new URL('./fixtures/assessment.json', import.meta.url))
+      body: readFileSync(new URL(`./fixtures/${fixture}.json`, import.meta.url))
     });
-    if (!response.ok) throw new Error('无法载入考核样课');
+    if (!response.ok) throw new Error('无法载入验收样课');
   } catch (error) {
     await app.cleanup();
     throw error;

@@ -1,0 +1,42 @@
+[
+  {
+    "course": "c", "version": "c-alt", "title": "C 语言 · 另一版", "category": "编程",
+    "lessons": [
+      { "id": "first", "title": "整数表达式", "text": "乘法的优先级高于加法。",
+        "exercise": { "id": "q", "prompt": "1 + 2 * 3 的结果是？", "options": ["7", "9"], "answer": 0 } }
+    ]
+  },
+  {
+    "course": "c", "version": "c-route", "title": "C 语言", "category": "编程",
+    "lessons": [
+      { "id": "first", "title": "整数赋值", "text": "执行赋值语句后，变量保存等号右侧的计算结果。",
+        "exercise": { "id": "q", "prompt": "执行 int n = 2 + 1; 后 n 是？", "options": ["2", "3"], "answer": 1 } },
+      { "id": "last", "title": "变量命名", "text": "变量名可以包含字母、数字与下划线，但不能以数字开头。" }
+    ]
+  },
+  {
+    "course": "mcu", "version": "mcu-1", "title": "MCU", "category": "电子",
+    "lessons": [
+      { "id": "first", "title": "数字输入", "text": "输入模式用于读取引脚的逻辑电平。",
+        "exercise": { "id": "q", "prompt": "读取按键状态应选哪种模式？", "options": ["输入", "输出"], "answer": 0 } }
+    ]
+  },
+  {
+    "course": "linux", "version": "linux-1", "title": "Linux 应用", "category": "系统",
+    "lessons": [
+      { "id": "first", "title": "目录与路径", "text": "绝对路径从根目录 / 开始。",
+        "exercise": { "id": "q", "prompt": "哪个是绝对路径？", "options": ["./notes", "/home"], "answer": 1 } }
+    ]
+  },
+  {
+    "course": "driver", "version": "driver-1", "title": "底层驱动", "category": "系统",
+    "lessons": [
+      { "id": "first", "title": "设备接口", "text": "设备驱动向上层提供访问设备的接口。",
+        "exercise": { "id": "q", "prompt": "驱动的主要职责是？", "options": ["访问设备", "排版文字"], "answer": 0 } }
+    ]
+  },
+  {
+    "course": "ja", "version": "ja-reading", "title": "日语短读", "category": "语言",
+    "lessons": [{ "id": "first", "title": "问候", "text": "早晨见面时可以说「おはようございます」。" }]
+  }
+]
