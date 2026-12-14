@@ -1,0 +1,43 @@
+[
+  {
+    "course": "c", "version": "c-assess", "title": "C 语言基础 · 课内考核", "symbol": "C", "category": "编程",
+    "lessons": [
+      {
+        "id": "variables", "title": "变量与赋值",
+        "text": "赋值时先计算等号右边的表达式，再把结果写回左边的变量。",
+        "example": "int count = 2;\ncount = count + 1;",
+        "exercise": {
+          "id": "count", "prompt": "执行完示例后，count 的值是多少？",
+          "options": ["2", "3", "4"], "answer": 1,
+          "explanation": "第二行用原值 2 加 1，再将结果 3 写回 count。"
+        }
+      },
+      {
+        "id": "conditions", "title": "条件判断",
+        "text": "if 根据条件是否成立选择分支。比较运算符 >= 包括等于的情况。",
+        "example": "int score = 60;\nif (score >= 60) puts(\"Pass\");\nelse puts(\"Retry\");",
+        "exercise": {
+          "id": "branch", "prompt": "示例会输出什么？",
+          "options": ["Pass", "Retry", "没有输出"], "answer": 0,
+          "explanation": "60 等于下限，条件成立，执行第一个分支。"
+        }
+      },
+      {
+        "id": "loops", "title": "循环与计数", "newStage": true,
+        "text": "while 在每轮执行之前检查条件，不满足时退出。",
+        "example": "int i = 0;\nwhile (i < 3) {\n    i = i + 1;\n}",
+        "exercise": {
+          "id": "repeat", "prompt": "循环体共执行几次？",
+          "options": ["1 次", "2 次", "3 次"], "answer": 2,
+          "explanation": "进入循环时 i 分别为 0、1、2，变为 3 后退出。"
+        }
+      }
+    ]
+  },
+  {
+    "course": "ja", "version": "ja-reading", "title": "日语短读", "symbol": "あ", "category": "语言",
+    "lessons": [
+      { "id": "intro", "title": "初次见面", "text": "初次见面时，可以用「はじめまして」开始自我介绍。" }
+    ]
+  }
+]

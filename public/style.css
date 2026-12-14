@@ -118,10 +118,14 @@ dialog:has(#manual-fields[hidden]) { width: min(470px, 94%); }
 .editor { padding: 20px 24px; overflow: auto; }
 .pair { display: grid; grid-template-columns: 3fr 2fr; gap: 16px; }
 .editor label { display: grid; gap: 6px; cursor: auto; border: 0; padding: 0; font-size: 14px; min-width: 0; margin-bottom: 14px; }
-.editor input, textarea {
+.editor input, textarea, .editor select {
   width: 100%; height: auto; min-width: 0; background: var(--paper); border: 1px solid var(--line);
   padding: 9px 12px; font: inherit; border-radius: 6px; color: var(--ink); cursor: text; resize: vertical;
 }
+.editor select { max-width: 100%; cursor: pointer; }
+.editor .stage-break:not([hidden]) { display: flex; align-items: center; gap: 8px; cursor: pointer; }
+.editor .stage-break[hidden] { display: none; }
+.editor input[type=checkbox] { width: 16px; height: 16px; flex: none; cursor: pointer; }
 .editor input[type=file] { cursor: pointer; padding: 14px; border-style: dashed; }
 .editor input::file-selector-button {
   padding: 7px 12px; margin-right: 12px; background: var(--mint); color: var(--green);
@@ -197,6 +201,9 @@ button[data-delete]:hover:not(:disabled) { color: var(--danger); background: var
 .course:nth-child(even) .cover { background: #c66850; }
 .course-info { display: grid; min-width: 0; gap: 5px; color: var(--muted); font-size: 14px; }
 .course-info strong { font-size: 20px; color: var(--ink); }
+.grade, .feedback strong, .assessment strong { display: flex; align-items: center; gap: 6px; }
+.grade { color: var(--green); }
+.grade svg { width: 16px; }
 .action { color: var(--green); margin-left: auto; font-weight: 600; flex: none; }
 .reader { display: grid; grid-template-columns: 236px minmax(0, 1fr); gap: 36px; align-items: start; }
 aside { position: sticky; top: calc(var(--top) + 25px); max-height: calc(100dvh - var(--top) - 50px); overflow: auto; }
@@ -210,6 +217,12 @@ aside h2 { margin: 22px 0; }
 .chapters svg, .switch svg:last-child { margin-left: auto; width: 16px; }
 .chapters .selected, aside button:not(.back):hover, .toolbar button:hover, footer button:hover:not(:disabled) { background: var(--mint); color: var(--green); }
 .chapters .selected { font-weight: 600; }
+.stage-heading {
+  display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap;
+  padding: 10px 0 6px; margin-top: 8px; border-top: 1px solid var(--line); color: var(--muted); font-size: 13px;
+}
+.stage-heading strong { color: var(--ink); }
+.chapters button:disabled { opacity: .7; color: var(--muted); }
 .switch { margin-top: 26px; border-top: 1px solid var(--line); padding-top: 22px; }
 article { background: var(--paper); padding: 0 40px 25px; border: 1px solid var(--line); border-radius: 8px; }
 .toolbar { position: sticky; top: var(--top); background: var(--paper); border-bottom: 1px solid var(--line); padding: 14px 0; gap: 10px; }
@@ -221,11 +234,25 @@ fieldset { min-width: 0; }
 input[type=radio] { flex: none; }
 pre { white-space: pre-wrap; overflow-wrap: anywhere; background: var(--bg); border-left: 3px solid #46ad97; padding: 14px 20px; margin: 12px 0; font: 15px/1.65 Consolas, monospace; }
 article h3 small { color: var(--green); font-weight: 400; margin-left: 10px; }
+.submit-row, .assessment { display: flex; align-items: start; gap: 12px; flex-wrap: wrap; justify-content: space-between; }
+.submit-row { margin-top: 16px; }
+.submit-row button { min-height: 38px; font-size: 14px; }
+.history { color: var(--muted); font-size: 14px; max-height: 192px; overflow: auto; }
+.history summary { cursor: pointer; padding: 8px 0; color: var(--blue); }
+.history div { padding: 5px 0; border-top: 1px solid var(--line); }
+.history time { margin-left: 8px; font-size: 13px; }
+.feedback { margin-top: 16px; padding: 12px 16px; border-radius: 6px; background: var(--sand); }
+.feedback strong { color: var(--danger); }
+.feedback div { margin-top: 4px; font-size: 14px; white-space: pre-wrap; }
+.feedback.right { background: var(--mint); }
+.feedback.right strong, .assessment.passed { color: var(--green); }
+.assessment { margin: 20px 0; align-items: center; color: var(--muted); font-size: 14px; }
+.assessment button { color: var(--green); }
 [data-point=exercise], footer { border-top: 1px solid var(--line); padding-top: 20px; }
 legend { margin: 12px 0; font-size: 16px; }
 label { display: flex; gap: 13px; align-items: center; border-radius: 6px; border: 1px solid var(--line); padding: 10px 14px; margin-bottom: 9px; cursor: pointer; }
 label span { color: var(--muted); font-weight: 600; }
-label:has(:checked) { background: var(--mint); border-color: var(--green); }
+label:has(input:checked) { background: var(--mint); border-color: var(--green); }
 label:hover { border-color: var(--green); }
 input { width: 16px; height: 16px; margin: 0; }
 footer button { padding: 8px 10px; border-radius: 6px; font-size: 14px; }
@@ -273,7 +300,8 @@ footer button { padding: 8px 10px; border-radius: 6px; font-size: 14px; }
   .version { grid-area: 2 / 1; margin: 0; }
   .chapters { grid-area: 3 / 1 / 4 / -1; display: flex; overflow: auto; }
   .chapters button { width: auto; max-width: 90%; flex: none; padding: 8px 10px; font-size: 14px; gap: 6px; }
-  .chapters svg { display: none; }
+  .chapters button:not(:disabled) svg { display: none; }
+  .stage-heading { display: grid; flex: none; border: 0; padding: 0 8px; margin: 0; font-size: 12px; }
   .switch { grid-area: 1 / 2 / 3 / 3; max-width: 40vw; max-height: 100px; overflow: auto; margin: 0; padding: 0; border: 0; }
   .switch button { padding: 6px; font-size: 14px; gap: 5px; color: var(--green); }
   article { padding: 0 15px 16px; }

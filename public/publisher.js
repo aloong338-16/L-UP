@@ -12,9 +12,22 @@ function numberLessons() {
   [...lessons.children].forEach((item, index) => {
     item.querySelector('h3').textContent = `第 ${index + 1} 节`;
     item.querySelector('[data-remove]').disabled = count === 1;
+    item.querySelector('.stage-break').hidden = index === 0;
+    if (!index) item.elements.newStage.checked = false;
   });
   add.disabled = count >= 100;
 }
+
+const choices = options => options.value.trim().split('\n').map(s => s.trim());
+
+lessons.addEventListener('input', event => {
+  if (event.target.name !== 'options') return;
+  const { answer, options } = event.target.closest('.lesson-fields').elements;
+  answer.length = 1;
+  choices(options).slice(0, 8).forEach((text, i) => {
+    if (text) answer.add(new Option(`${String.fromCharCode(65 + i)} · ${text}`, i));
+  });
+});
 
 function appendLesson() {
   lessons.append(document.querySelector('#lesson-template').content.cloneNode(true));
@@ -47,12 +60,15 @@ function courseData() {
     title: title.value.trim(), category: category.value.trim() || undefined,
     course: course.value, version: version.value,
     lessons: [...lessons.children].map((item, i) => {
-      const { heading, text, example, note, prompt, options } = item.elements;
+      const { heading, text, example, note, prompt, options, answer, explanation, newStage } = item.elements;
       return {
         id: `lesson-${i + 1}`, title: heading.value.trim(), text: text.value,
+        newStage: newStage.checked || undefined,
         example: example.value || undefined, note: note.value || undefined,
-        exercise: prompt.value || options.value ? {
-          id: `q-${i + 1}`, prompt: prompt.value.trim(), options: options.value.trim().split('\n').map(s => s.trim())
+        exercise: prompt.value || options.value || explanation.value ? {
+          id: `q-${i + 1}`, prompt: prompt.value.trim(), options: choices(options),
+          answer: answer.value === '' ? undefined : Number(answer.value),
+          explanation: explanation.value || undefined
         } : undefined
       };
     })

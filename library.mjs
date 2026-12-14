@@ -62,7 +62,10 @@ function validateCourse(item, path, versions) {
   const questions = new Set();
   for (const [i, lesson] of lessons.entries()) {
     const at = `${path} 第 ${i + 1} 节`;
-    fields(lesson, at, ['id', 'title', 'text', 'example', 'note', 'exercise']);
+    fields(lesson, at, ['id', 'title', 'text', 'example', 'note', 'exercise', 'newStage']);
+    if (lesson.newStage !== undefined && (typeof lesson.newStage !== 'boolean' || (!i && lesson.newStage))) {
+      invalid(`${at}.newStage`, '需要布尔值，第一节不能另起阶段');
+    }
     identifier(lesson.id, `${at}.id`, sections);
     text(lesson.title, `${at}.title`, 100);
     text(lesson.text, `${at}.text`, 30000);
@@ -73,7 +76,7 @@ function validateCourse(item, path, versions) {
     }
     const q = lesson.exercise;
     if (q === undefined) continue;
-    fields(q, `${at} 单选题`, ['id', 'prompt', 'options']);
+    fields(q, `${at} 单选题`, ['id', 'prompt', 'options', 'answer', 'explanation']);
     identifier(q.id, `${at}.exercise.id`, questions);
     text(q.prompt, `${at}.exercise.prompt`, 1000);
     if (!Array.isArray(q.options) || q.options.length < 2 || q.options.length > 8) {
@@ -81,6 +84,16 @@ function validateCourse(item, path, versions) {
     }
     const options = q.options.map((option, index) => text(option, `${at} 选项 ${index + 1}`, 500).trim());
     if (new Set(options).size !== options.length) invalid(`${at}.exercise.options`, '选项不能重复');
+    if (q.answer !== undefined && (!Number.isInteger(q.answer) || q.answer < 0 || q.answer >= options.length)) {
+      invalid(`${at}.exercise.answer`, `正确选项序号应为 0 至 ${options.length - 1} 的整数`);
+    }
+    if (q.explanation !== undefined) {
+      if (q.answer === undefined) invalid(`${at}.exercise.explanation`, '请先设置正确选项');
+      text(q.explanation, `${at}.exercise.explanation`, 3000);
+    }
+  }
+  for (const stage of stagesFor(lessons)) {
+    if (!stage.questions.length) invalid(`${path} 第 ${stage.number} 阶段`, '每个考核阶段至少需要一道有正确选项的题');
   }
   return { course, version, title, category, symbol, lessons };
 }
@@ -132,6 +145,15 @@ export function openLibrary(file, demo) {
           revision INTEGER NOT NULL, value TEXT NOT NULL, updated INTEGER NOT NULL,
           PRIMARY KEY (version, resource)
         );
+        CREATE TABLE IF NOT EXISTS attempt (
+          version TEXT REFERENCES course_version(id), question TEXT NOT NULL, revision INTEGER NOT NULL,
+          choice INTEGER NOT NULL, correct INTEGER NOT NULL, submitted INTEGER NOT NULL,
+          stage INTEGER NOT NULL, rule TEXT NOT NULL, PRIMARY KEY (version, question, revision)
+        );
+        CREATE TABLE IF NOT EXISTS pass_record (
+          version TEXT REFERENCES course_version(id), stage INTEGER NOT NULL,
+          passed INTEGER NOT NULL, rule TEXT NOT NULL, PRIMARY KEY (version, stage)
+        );
       `);
       const kind = demo ? 'demo' : 'personal';
       const existing = db.prepare('SELECT kind FROM library').get();
@@ -152,15 +174,21 @@ export function openLibrary(file, demo) {
 
 export function listCourses(db, courseId = null) {
   return db.prepare(`
-    SELECT v.id, v.course, v.title, v.category, v.symbol, json_array_length(v.lessons) AS total,
+    SELECT v.id, v.course, v.title, v.category, v.symbol, v.lessons,
       (SELECT coalesce(sum(revision), 0) FROM state WHERE version=v.id) AS changes,
-      pub.source, pub.published, p.value, p.updated, (SELECT count(*) FROM state d
-        WHERE d.version=v.id AND d.resource!='progress') AS drafts
+      (SELECT count(*) FROM attempt WHERE version=v.id) AS submissions,
+      (SELECT count(*) FROM pass_record WHERE version=v.id) AS passed,
+      pub.source, pub.published, p.value,
+      (SELECT max(updated) FROM state WHERE version=v.id) AS updated, (SELECT count(*) FROM state d
+        WHERE d.version=v.id AND d.resource!='progress' AND d.value!='null') AS drafts
     FROM course_version v LEFT JOIN state p ON p.version=v.id AND p.resource='progress'
     LEFT JOIN publication pub ON pub.version=v.id
     WHERE ? IS NULL OR v.course=?
     ORDER BY v.rowid
-  `).all(courseId, courseId).map(({ value, ...course }) => ({ ...course, progress: JSON.parse(value) }));
+  `).all(courseId, courseId).map(({ value, lessons, ...course }) => {
+    const items = JSON.parse(lessons);
+    return { ...course, total: items.length, stages: stagesFor(items).length, progress: JSON.parse(value) };
+  });
 }
 
 export function deleteCourse(db, course, body) {
@@ -172,17 +200,21 @@ export function deleteCourse(db, course, body) {
   const expected = new Map(versions.map(item => [item?.id, item]));
   return transaction(db, () => {
     const selected = listCourses(db, course).filter(item => scope === 'course' || expected.has(item.id));
-    // Every progress or draft write increments one revision, even within the same millisecond.
+    // Submitting also advances the draft revision, invalidating any open confirmation.
     if (selected.length !== versions.length || selected.some(({ id, published, changes }) => {
       const snapshot = expected.get(id);
       return snapshot?.published !== published || snapshot.changes !== changes;
     })) {
       throw new Problem(409, '课程或学习记录已变化，请刷新课程库后重新确认');
     }
+    const clearPasses = db.prepare('DELETE FROM pass_record WHERE version=?');
+    const clearAttempts = db.prepare('DELETE FROM attempt WHERE version=?');
     const clearState = db.prepare('DELETE FROM state WHERE version=?');
     const clearPublication = db.prepare('DELETE FROM publication WHERE version=?');
     const remove = db.prepare('DELETE FROM course_version WHERE course=? AND id=?');
     for (const { id } of selected) {
+      clearPasses.run(id);
+      clearAttempts.run(id);
       clearState.run(id);
       clearPublication.run(id);
       remove.run(course, id);
@@ -204,12 +236,64 @@ function readState(db, version, resource) {
   return row ? { revision: row.revision, value: JSON.parse(row.value) } : { revision: 0, value: null };
 }
 
+const rule = 'all-correct-v1';
+
+function stagesFor(lessons) {
+  const stages = [];
+  for (const lesson of lessons) {
+    if (!stages.length || lesson.newStage) {
+      stages.push({ number: stages.length + 1, lessons: [], questions: [] });
+    }
+    const stage = stages.at(-1);
+    stage.lessons.push(lesson.id);
+    if (lesson.exercise?.answer !== undefined) stage.questions.push(lesson.exercise.id);
+  }
+  return stages.length === 1 && !stages[0].questions.length ? [] : stages;
+}
+
+function assessment(db, version, lessons) {
+  const stages = stagesFor(lessons);
+  if (!stages.length) return { stages, attempts: [] };
+  const attempts = db.prepare(`SELECT question, choice, correct, submitted, stage, rule FROM attempt
+    WHERE version=? ORDER BY rowid`).all(version).map(a => ({ ...a, correct: Boolean(a.correct) }));
+  const correct = new Set(attempts.filter(a => a.correct).map(a => a.question));
+  const passes = db.prepare('SELECT stage, passed FROM pass_record WHERE version=? AND rule=?').all(version, rule);
+  let locked = false;
+  for (const stage of stages) {
+    stage.correct = stage.questions.filter(q => correct.has(q));
+    stage.passed = passes.find(p => p.stage === stage.number)?.passed ?? null;
+    stage.locked = locked;
+    locked ||= !stage.passed;
+  }
+  return { stages, attempts };
+}
+
 export function study(db, version) {
   const { lessons, published } = versionFor(db, version);
+  const { stages, attempts } = assessment(db, version, lessons);
+  const locked = new Set(stages.filter(s => s.locked).flatMap(s => s.lessons));
+  const tried = new Set(attempts.map(a => a.question));
+  const visible = lessons.map(lesson => {
+    if (locked.has(lesson.id)) return { id: lesson.id, title: lesson.title, locked: true };
+    const q = lesson.exercise;
+    if (q?.answer === undefined) return lesson;
+    const { answer, explanation, ...exercise } = q;
+    if (tried.has(q.id)) exercise.explanation = explanation;
+    return { ...lesson, exercise: { ...exercise, graded: true } };
+  });
   const progress = readState(db, version, 'progress');
-  const drafts = Object.fromEntries(lessons.filter(item => item.exercise).map(({ exercise }) =>
+  const drafts = Object.fromEntries(visible.filter(item => item.exercise).map(({ exercise }) =>
     [exercise.id, readState(db, version, `drafts/${exercise.id}`)]));
-  return { lessons, published, progress, drafts };
+  return { lessons: visible, published, progress, drafts, stages, attempts };
+}
+
+function checkUnlocked(db, version, lessons, ids) {
+  const stages = stagesFor(lessons);
+  if (stages.length < 2) return;
+  const { count } = db.prepare('SELECT count(*) AS count FROM pass_record WHERE version=? AND rule=?').get(version, rule);
+  if (stages.slice(count + 1).some(stage => stage.lessons.some(id => ids.includes(id)))) {
+    throw new Problem(403, '请先通过上一阶段考核');
+  }
 }
 
 function validate(lessons, resource, value) {
@@ -243,6 +327,9 @@ export function save(db, version, resource, body) {
       throw new Problem(410, '原课程版本已删除并重新导入');
     }
     const value = validate(lessons, resource, body.value);
+    const ids = resource === 'progress' ? [value.lesson, ...value.read] :
+      [lessons.find(l => l.exercise && `drafts/${l.exercise.id}` === resource).id];
+    checkUnlocked(db, version, lessons, ids);
     const current = readState(db, version, resource);
     if (current.revision !== body.revision) {
       throw new Problem(409, '另一个窗口已保存了不同的版本', current);
@@ -253,5 +340,40 @@ export function save(db, version, resource, body) {
       revision=excluded.revision, value=excluded.value, updated=excluded.updated`)
       .run(version, resource, revision, JSON.stringify(value), Date.now());
     return { revision, value };
+  });
+}
+
+export function submit(db, version, question, body) {
+  fields(body, '提交答案', ['published', 'revision', 'choice']);
+  const { revision, choice } = body;
+  if (!Number.isSafeInteger(revision) || revision < 1) invalid('提交答案', '请先保存草稿');
+  return transaction(db, () => {
+    const { lessons, published } = versionFor(db, version);
+    if (body.published !== published) throw new Problem(410, '原课程版本已删除并重新导入');
+    const resource = `drafts/${question}`;
+    validate(lessons, resource, choice);
+    const { stages } = assessment(db, version, lessons);
+    const stage = stages.find(s => s.questions.includes(question));
+    if (!stage) throw new Problem(400, '此题没有标准答案，不能提交');
+    if (stage.locked) throw new Problem(403, '请先通过上一阶段考核');
+    const draft = readState(db, version, resource);
+    // Replaying a lost response is safe only for the exact draft just consumed.
+    if (draft.revision === revision + 1 && draft.value === null &&
+        db.prepare('SELECT 1 FROM attempt WHERE version=? AND question=? AND revision=? AND choice=?')
+          .get(version, question, revision, choice)) return study(db, version);
+    if (draft.revision !== revision || draft.value !== choice) {
+      throw new Problem(409, '草稿已变化，请重新打开课程核对后再提交');
+    }
+    const { exercise } = lessons.find(l => l.exercise?.id === question);
+    const correct = choice === exercise.answer;
+    const now = Date.now();
+    db.prepare('INSERT INTO attempt VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+      .run(version, question, revision, choice, Number(correct), now, stage.number, rule);
+    db.prepare(`UPDATE state SET revision=revision+1, value='null', updated=? WHERE version=? AND resource=?`)
+      .run(now, version, resource);
+    if (correct && !stage.passed && stage.questions.every(q => q === question || stage.correct.includes(q))) {
+      db.prepare('INSERT INTO pass_record VALUES (?, ?, ?, ?)').run(version, stage.number, now, rule);
+    }
+    return study(db, version);
   });
 }

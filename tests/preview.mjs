@@ -1,6 +1,19 @@
 import { setup } from './helpers.mjs';
+import { readFileSync } from 'node:fs';
 
 const app = await setup();
+if (process.argv.includes('--assessment')) {
+  try {
+    const response = await fetch(`${app.origin}/api/courses/import`, {
+      method: 'POST', headers: { Origin: app.origin, 'Content-Type': 'application/json' },
+      body: readFileSync(new URL('./fixtures/assessment.json', import.meta.url))
+    });
+    if (!response.ok) throw new Error('无法载入考核样课');
+  } catch (error) {
+    await app.cleanup();
+    throw error;
+  }
+}
 console.log(`L-UP 临时验收库：${app.origin}/`);
 console.log('仅使用合成数据，按 Ctrl+C 停止并清理。');
 

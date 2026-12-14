@@ -2,7 +2,7 @@ import { createServer } from 'node:http';
 import { existsSync, mkdirSync, readFileSync, realpathSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path';
-import { deleteCourse, listCourses, openLibrary, Problem, publish, save, study } from './library.mjs';
+import { deleteCourse, listCourses, openLibrary, Problem, publish, save, study, submit } from './library.mjs';
 
 const root = import.meta.dirname;
 const personal = join(process.env.LOCALAPPDATA || join(homedir(), '.local', 'share'), 'L-UP');
@@ -110,7 +110,7 @@ export function createApp({ testDir, testing = false } = {}) {
         const body = await readJSON(req, 1024 * 1024);
         return json(200, deleteCourse(library(false), deletion[1], body));
       }
-      const match = /^\/api(\/demo)?\/(courses|versions\/([\w-]+)\/(study|progress|drafts\/[\w-]+))$/.exec(req.url);
+      const match = /^\/api(\/demo)?\/(courses|versions\/([\w-]+)\/(study|progress|drafts\/[\w-]+|attempts\/[\w-]+))$/.exec(req.url);
       if (!match) throw new Problem(404, '找不到资源');
       const [, mode, route, version, resource] = match;
       const isDemo = Boolean(mode);
@@ -120,7 +120,11 @@ export function createApp({ testDir, testing = false } = {}) {
       if (resource === 'study' && req.method === 'GET') {
         return json(200, study(library(isDemo), version));
       }
-      if (resource && resource !== 'study' && req.method === 'PUT') {
+      if (resource?.startsWith('attempts/') && req.method === 'POST') {
+        const body = await readJSON(req);
+        return json(200, submit(library(isDemo), version, resource.slice('attempts/'.length), body));
+      }
+      if ((resource === 'progress' || resource?.startsWith('drafts/')) && req.method === 'PUT') {
         const body = await readJSON(req);
         return json(200, save(library(isDemo), version, resource, body));
       }

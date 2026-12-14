@@ -76,13 +76,17 @@ function card(course) {
   const source = { manual: '手动创建', json: 'JSON 导入' }[course.source] ?? '本地课程';
   const detail = view === 'library' ? `${source} · 课程 ${escape(course.course)} · ` : '';
   const status = progress?.completed ? '阅读已完成' : progress ? `已读 ${count} / ${total} 节` : '未开始';
-  const action = progress?.completed ? '回顾课程' : progress ? '继续学习' : '开始学习';
+  const assessed = course.stages > 0;
+  const passed = assessed && course.passed === course.stages;
+  const assessment = passed ? '考核已通过' : `考核通过 ${course.passed} / ${course.stages} 阶段`;
+  const action = progress?.completed && (!assessed || passed) ? '回顾课程' : progress ? '继续学习' : '开始学习';
   const open = `<button class="course" data-course="${escape(id)}">
     <span class="cover">${escape(symbol)}</span>
     <span class="course-info"><small>${escape(category)} · ${total} 节</small>
       <strong>${escape(title)}</strong>
       ${demo ? '' : `<small>${detail}版本 ${escape(id)}</small>`}
       <span>${status}${drafts ? ` · ${drafts} 道未提交` : ''}</span>
+      ${assessed ? `<span class="grade">${icon(passed ? 'badge-check' : 'list-checks')}${assessment}</span>` : ''}
     </span>
     <span class="action">${action}${icon('arrow-right')}</span>
   </button>`;
@@ -113,7 +117,7 @@ function confirmDeletion(id) {
   const targets = () => all() ? versions : [selected];
   function update() {
     dialog.querySelector('#delete-list').innerHTML = targets().map(item =>
-      `<li>版本 ${escape(item.id)} · ${item.total} 节 · ${item.progress ? `已读 ${item.progress.read.length} 节` : '未开始'} · ${item.drafts} 道草稿</li>`
+      `<li>版本 ${escape(item.id)} · ${item.total} 节 · ${item.progress ? `已读 ${item.progress.read.length} 节` : '未开始'} · ${item.drafts} 道草稿${item.stages ? ` · ${item.submissions} 次提交 · ${item.passed} 个阶段已通过` : ''}</li>`
     ).join('');
     confirm.querySelector('span').textContent = all() ? '删除整门课程' : '删除当前版本';
   }
@@ -159,7 +163,7 @@ function renderLibrary(notice) {
   const displayed = home ? recent : groups.flatMap(versions => versions.reverse());
   const stats = [
     ['book-open', '全部课程', groups.length, '门'],
-    ['circle-play', '学习中', recent.filter(c => c.progress && !c.progress.completed).length, '门'],
+    ['circle-play', '学习中', recent.filter(c => c.progress && (!c.progress.completed || c.passed < c.stages)).length, '门'],
     ['book-open-check', '已读小节', recent.reduce((n, c) => n + (c.progress?.read.length ?? 0), 0), '节']
   ];
   document.title = `L-UP · ${title}`;
@@ -190,6 +194,60 @@ function newSession(id, data) {
   };
 }
 
+function chapter(lesson, i, index, read) {
+  const stage = session.stages.find(s => s.lessons[0] === lesson.id);
+  const marker = lesson.locked ? 'lock-keyhole' : read.includes(lesson.id) ? 'circle-check' : i === index ? 'circle-dot' : 'circle';
+  return `${stage ? `<div class="stage-heading">
+    <strong>第 ${stage.number} 阶段</strong>
+    ${stage.locked ? `通过第 ${stage.number - 1} 阶段解锁` :
+      stage.passed ? '已通过' : `答对 ${stage.correct.length} / ${stage.questions.length} 题`}
+  </div>` : ''}
+  <button data-index="${i}" class="${i === index ? 'selected' : ''}" ${lesson.locked ? 'disabled' : ''}>
+    <span>${pad(i + 1)}</span>${escape(lesson.title)}${icon(marker)}
+  </button>`;
+}
+
+function stageStatus(stage) {
+  if (!stage) return '';
+  const { stages, lessons, current } = session;
+  const remaining = stage.questions.filter(q => !stage.correct.includes(q));
+  const next = stages[stage.number];
+  const target = stage.passed ? next?.lessons[0] :
+    lessons.find(l => remaining.includes(l.exercise?.id))?.id;
+  const index = lessons.findIndex(l => l.id === target);
+  const label = stage.passed ? `进入第 ${stage.number + 1} 阶段` : `前往第 ${index + 1} 节`;
+  const started = session.attempts.some(a => a.stage === stage.number);
+  const status = stage.passed ? `第 ${stage.number} 阶段已通过${next && !next.passed ? '，下一阶段已解锁' : ''}` :
+    started ? `第 ${stage.number} 阶段未通过，还需答对 ${remaining.length} 道考核题` :
+    `第 ${stage.number} 阶段待考核，答对全部 ${remaining.length} 题后通过`;
+  return `<div class="assessment ${stage.passed ? 'passed' : ''}">
+    <strong>${icon(stage.passed ? 'badge-check' : 'list-checks')}${status}</strong>
+    ${index >= 0 && target !== current.id ? `<button data-index="${index}">${label}${icon('arrow-right')}</button>` : ''}
+    ${stage.passed && !next ? `<strong>课程考核已通过</strong>` : ''}
+  </div>`;
+}
+
+const letter = choice => String.fromCharCode(65 + choice);
+
+function grading(exercise, choice, history) {
+  const last = history.at(-1);
+  return `<div class="submit-row">
+    <button class="primary" id="submit-answer" ${choice === null ? 'disabled' : ''}>
+      ${icon(last ? 'rotate-ccw' : 'send')}${last ? '重新提交' : '提交答案'}
+    </button>
+    ${last ? `<details class="history"><summary>提交记录（${history.length}）</summary>
+      ${history.map((a, i) => `<div>第 ${i + 1} 次 · ${letter(a.choice)} · ${a.correct ? '正确' : '错误'}
+        <time>${new Date(a.submitted).toLocaleString('zh-CN', { hour12: false })}</time></div>`).join('')}
+    </details>` : ''}
+  </div>
+  ${last ? `<div class="feedback ${last.correct ? 'right' : ''}" role="status">
+    <strong>${icon(last.correct ? 'circle-check' : 'circle-x')}第 ${history.length} 次提交 · ${letter(last.choice)} · ${last.correct ? '回答正确' : '回答错误'}</strong>
+    ${last.correct ? '' : `<div>“${escape(exercise.options[last.choice])}”不正确，可重新选择后提交。</div>`}
+    ${exercise.explanation ? `<div>解析：${escape(exercise.explanation)}</div>` :
+      !last.correct ? `<div>复习要点：${escape(session.current.title)}</div>` : ''}
+  </div>` : ''}`;
+}
+
 function renderStudy() {
   const { id, lessons, current, drafts, progress } = session;
   const { read, completed } = progress.value;
@@ -197,6 +255,10 @@ function renderStudy() {
   const index = lessons.indexOf(current);
   const { exercise } = current;
   const choice = exercise && drafts[exercise.id].value;
+  const stage = session.stages.find(s => s.lessons.includes(current.id));
+  const passed = stage?.passed && stage === session.stages.at(-1);
+  const history = session.attempts.filter(a => a.question === exercise?.id);
+  const hint = choice !== null ? '草稿 · 未提交' : history.length ? '已提交' : '单选题';
   document.title = `${current.title} · ${course.title} · L-UP`;
   page.innerHTML = `<div class="reader">
     <aside>
@@ -204,11 +266,7 @@ function renderStudy() {
       <h2>${escape(course.title)}</h2>
       ${demo ? '' : `<small class="version">版本 ${escape(id)}</small>`}
       <div class="caption">课程目录 <span>已读 ${read.length} / ${lessons.length}</span></div>
-      <div class="chapters">${lessons.map((lesson, i) => `
-        <button data-index="${i}" class="${i === index ? 'selected' : ''}">
-          <span>${pad(i + 1)}</span>${escape(lesson.title)}
-          ${icon(read.includes(lesson.id) ? 'circle-check' : i === index ? 'circle-dot' : 'circle')}
-        </button>`).join('')}</div>
+      <div class="chapters">${lessons.map((lesson, i) => chapter(lesson, i, index, read)).join('')}</div>
       ${courses.length > 1 ? `<div class="switch"><div class="caption">切换课程</div>
       ${courses.filter(c => c.id !== id).map(c => `<button data-course="${escape(c.id)}">
         ${icon('book-open')}<span>${escape(c.title)}${demo ? '' : `<small>版本 ${escape(c.id)}</small>`}</span>${icon('chevron-right')}</button>`).join('')}</div>` : ''}
@@ -222,20 +280,23 @@ function renderStudy() {
       ${current.example ? `<section data-point="example"><h3>示例</h3><pre>${escape(current.example)}</pre>
         ${current.note ? `<p>${escape(current.note)}</p>` : ''}</section>` : ''}
       ${exercise ? `<section data-point="exercise">
-        <h3>随堂练习 <small id="draft">${choice === null ? '单选题' : '草稿 · 未提交'}</small></h3>
+        <h3>${exercise.graded ? '阶段考核' : '随堂练习'} <small id="draft">${hint}</small></h3>
         <fieldset><legend>${escape(exercise.prompt)}</legend>
           ${exercise.options.map((option, i) => `<label><input type="radio" name="answer" value="${i}" ${choice === i ? 'checked' : ''}>
-            <span>${String.fromCharCode(65 + i)}</span>${escape(option)}</label>`).join('')}
+            <span>${letter(i)}</span>${escape(option)}</label>`).join('')}
         </fieldset>
+        ${exercise.graded ? grading(exercise, choice, history) : '<small>本题未设标准答案，仅保存草稿</small>'}
       </section>` : ''}
+      ${stageStatus(stage)}
       <footer><button data-index="${index - 1}" ${index ? '' : 'disabled'}>${icon('chevron-left')}上一节</button>
         <button id="read" aria-pressed="${read.includes(current.id)}">${icon('circle-check')}${read.includes(current.id) ? '已读' : '标记已读'}</button>
-        <button data-index="${index + 1}" ${index + 1 === lessons.length ? 'disabled' : ''}>下一节${icon('chevron-right')}</button>
+        <button data-index="${index + 1}" ${!lessons[index + 1] || lessons[index + 1].locked ? 'disabled' : ''}>下一节${icon('chevron-right')}</button>
       </footer>
-      ${read.length === lessons.length ? `<div class="finish">
-        ${completed ? `<strong>${icon('book-open-check')}阅读已完成</strong>
-          <button data-go="library">返回课程库 ${icon('arrow-right')}</button>` :
-          `<span>已读完全部 ${lessons.length} 节</span><button class="primary" id="complete">${icon('check')}完成阅读</button>`}
+      ${read.length === lessons.length || passed ? `<div class="finish">
+        ${completed ? `<strong>${icon('book-open-check')}阅读已完成</strong>` :
+          read.length === lessons.length ? `<span>已读完全部 ${lessons.length} 节</span><button class="primary" id="complete">${icon('check')}完成阅读</button>` :
+          `<span>已读 ${read.length} / ${lessons.length} 节</span>`}
+        ${completed || passed ? `<button data-go="library">返回课程库 ${icon('arrow-right')}</button>` : ''}
       </div>` : ''}
     </article>
   </div>`;
@@ -251,7 +312,9 @@ function renderStudy() {
 function updateStatus() {
   const el = document.querySelector('#status');
   if (!el) return;
-  el.textContent = session.error ? '保存失败' : session.writing ? '保存中…' : session.dirty.size ? '待保存' : '已保存';
+  const status = session.error ? '保存失败' : session.writing ? '保存中…' :
+    session.dirty.size ? '待保存' : session.scrollPatch ? '阅读中' : '已保存';
+  if (el.textContent !== status) el.textContent = status;
 }
 
 function change(key, value) {
@@ -263,8 +326,18 @@ function change(key, value) {
   updateStatus();
 }
 
+function clearScroll(s) {
+  clearTimeout(s.scrollTimer);
+  s.scrollPatch = null;
+}
+
 function position(patch) {
-  change('progress', { ...session.progress.value, ...patch });
+  const s = session;
+  const previous = s.progress.value;
+  const next = { ...previous, ...s.scrollPatch, ...patch };
+  clearScroll(s);
+  if (Object.keys(next).some(key => next[key] !== previous[key])) change('progress', next);
+  else updateStatus();
 }
 
 function describe(s, key, value) {
@@ -275,7 +348,7 @@ function describe(s, key, value) {
     return `${lesson.title} · ${point}（位置 ${value.offset}），已读：${read.join('、') || '无'}${value.completed ? ' · 阅读已完成' : ''}`;
   }
   const { exercise } = s.lessons.find(item => item.exercise && `drafts/${item.exercise.id}` === key);
-  return `${exercise.prompt} ${exercise.options[value]}`;
+  return `${exercise.prompt} ${value === null ? '已提交，无待交草稿' : exercise.options[value]}`;
 }
 
 function showFailure(s) {
@@ -315,6 +388,7 @@ async function writePending(s) {
 }
 
 function flush(s) {
+  if (s === session && s.scrollPatch) position({});
   clearTimeout(s.timer);
   if (s.error) return false;
   if (s.writing) return s.writing;
@@ -330,6 +404,7 @@ function flush(s) {
 function resolveError(action) {
   const s = session;
   if (action === 'discard' && s.error.gone) {
+    clearScroll(s);
     s.dirty.clear();
     s.error = null;
     return navigate('library');
@@ -339,8 +414,15 @@ function resolveError(action) {
     const state = s.resources.get(key);
     state.revision = current.revision;
     if (action === 'remote') {
+      if (key === 'progress') clearScroll(s);
       state.value = current.value;
       s.dirty.delete(key);
+      // The other window may have submitted the draft or entered a newly unlocked lesson.
+      if (s.stages.length) {
+        s.error = null;
+        alertBox.hidden = true;
+        return navigate(s.id);
+      }
       renderStudy();
       lucide.createIcons();
       if (key === 'progress') scrollTo(0, current.value.offset);
@@ -350,6 +432,41 @@ function resolveError(action) {
   alertBox.hidden = true;
   updateStatus();
   flush(s);
+}
+
+async function submitAnswer() {
+  const s = session;
+  const q = s.current.exercise;
+  const draft = s.drafts[q.id];
+  if (!q.graded || draft.value === null) return;
+  switching = page.inert = true;
+  const button = page.querySelector('#submit-answer');
+  button.textContent = '提交中…';
+  try {
+    if (!(await flush(s))) return showFailure(s);
+    const data = await request(s.url + `attempts/${q.id}`, {
+      revision: draft.revision, choice: draft.value, published: s.published
+    }, 'POST');
+    // Another window may have moved the reader while this question was open.
+    session = newSession(s.id, { ...data, progress: s.progress });
+    alertBox.hidden = true;
+    renderStudy();
+    lucide.createIcons();
+    page.querySelector('.assessment').scrollIntoView({ block: 'nearest' });
+  } catch (error) {
+    if ([404, 410].includes(error.status)) {
+      s.error = { gone: true };
+      showFailure(s);
+    } else {
+      alertBox.innerHTML = `${error.status === 409 ? escape(error.message) : '无法确认提交结果。请重试提交或重新打开课程核对记录。'}
+        <button data-course="${escape(s.id)}">重新打开课程</button>`;
+      alertBox.hidden = false;
+    }
+  } finally {
+    switching = page.inert = false;
+    if (button.isConnected) button.textContent = '重试提交';
+    trackPosition();
+  }
 }
 
 async function navigate(target, nextDemo = demo, notice = '') {
@@ -368,14 +485,12 @@ async function navigate(target, nextDemo = demo, notice = '') {
     retry = null;
     alertBox.hidden = true;
     renderHeader();
-    if (session) {
-      renderStudy();
-      if (!session.progress.revision || courses.some(c => c.updated > course.updated)) {
-        position({});
-      }
-    } else renderLibrary(notice);
+    if (session) renderStudy();
+    else renderLibrary(notice);
     lucide.createIcons();
     scrollTo(0, session?.progress.value.offset ?? 0);
+    // A shorter layout can clamp the restored offset. Opening it is not a new edit.
+    if (session) session.restoredOffset = Math.round(scrollY);
     history.replaceState(null, '', `#${demo ? 'demo/' : ''}${course?.id ?? view}`);
   } catch {
     retry = () => navigate(target, nextDemo, notice);
@@ -404,13 +519,15 @@ document.addEventListener('click', event => {
   else if (resolve) resolveError(resolve);
   else if (go === 'demo' || go === 'exit') navigate('home', go === 'demo');
   else if (go || course) navigate(go || course);
+  else if (button.id === 'submit-answer') submitAnswer();
   else if (button.id === 'save') {
     if (session.error) return showFailure(session);
-    if (!session.dirty.size) position({});
     flush(session);
   } else if (index !== undefined || button.id === 'read' || button.id === 'complete') {
     const { lessons, current, progress } = session;
     if (index !== undefined) {
+      if (!lessons[index] || lessons[index].locked) return;
+      session.restoredOffset = undefined;
       position({ lesson: lessons[index].id, point: 'text', offset: 0 });
       scrollTo(0, 0);
     } else if (button.id === 'complete') {
@@ -433,19 +550,32 @@ page.addEventListener('change', event => {
   change(`drafts/${session.current.exercise.id}`, Number(event.target.value));
   if (session.progress.value.point !== 'exercise') position({ point: 'exercise' });
   document.querySelector('#draft').textContent = '草稿 · 未提交';
+  const submit = page.querySelector('#submit-answer');
+  if (submit) submit.disabled = false;
   if (session.error) showFailure(session);
 });
 
-window.addEventListener('scroll', () => {
-  if (!session || switching) return;
+function trackPosition() {
+  const s = session;
+  if (!s || switching || s.error?.gone) return;
   const offset = Math.max(0, Math.round(scrollY));
-  if (offset === session.progress.value.offset) return;
-  const sections = [...page.querySelectorAll('[data-point]')];
-  const point = sections.findLast(el => el.getBoundingClientRect().top < innerHeight / 2)?.dataset.point;
-  position({ offset, point: point ?? 'text' });
-});
+  if (offset === s.restoredOffset || offset === s.scrollPatch?.offset) return;
+  s.restoredOffset = undefined;
+  clearTimeout(s.scrollTimer);
+  if (offset === s.progress.value.offset) {
+    s.scrollPatch = null;
+  } else {
+    const sections = [...page.querySelectorAll('[data-point]')];
+    const point = sections.findLast(el => el.getBoundingClientRect().top < innerHeight / 2)?.dataset.point;
+    s.scrollPatch = { offset, point: point ?? 'text' };
+    // Scroll pauses must not postpone saving a draft or an explicit reading change.
+    s.scrollTimer = setTimeout(() => flush(s), 1500);
+  }
+  updateStatus();
+}
+window.addEventListener('scroll', trackPosition);
 window.addEventListener('beforeunload', event => {
-  if (session?.dirty.size) {
+  if (session?.dirty.size || session?.scrollPatch) {
     event.preventDefault();
     event.returnValue = true;
   }

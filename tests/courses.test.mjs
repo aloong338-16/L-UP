@@ -6,6 +6,7 @@ import test from 'node:test';
 import { setup } from './helpers.mjs';
 
 const fixtures = JSON.parse(readFileSync(new URL('./fixtures/courses.json', import.meta.url)));
+const [exam, independent] = JSON.parse(readFileSync(new URL('./fixtures/assessment.json', import.meta.url)));
 const simple = {
   course: 'reading', version: 'reading-1', title: '阅读',
   lessons: [{ id: 'first', title: '第一节', text: '测试正文' }]
@@ -21,6 +22,8 @@ async function client(t) {
   return {
     ...app, raw,
     post: (data, route) => raw(JSON.stringify(data), route),
+    submit: (question, published, revision, choice, version = exam.version) =>
+      raw(JSON.stringify({ published, revision, choice }), `versions/${version}/attempts/${question}`),
     get: async (route = 'courses') => (await fetch(url + route, { headers })).json(),
     remove: (course, scope, rows, source = app.origin) => fetch(url + 'courses/' + course, {
       method: 'DELETE', headers: { ...headers, Origin: source },
@@ -54,6 +57,158 @@ test('手动建纯阅读课：只可标记全读版本完成，不产生题目�
   assert.deepEqual(study.progress.value, progress);
   assert.deepEqual((await get()).slice(1).map(c => c.progress), [null, null]);
   assert.equal((await get('demo/courses')).length, 2);
+});
+
+test('考核格式整批校验；旧库升级保留阅读、无答案草稿，不虚构通过记录', async t => {
+  const { post, get, put, restart, testDir, submit } = await client(t);
+  const [a, b, c] = exam.lessons;
+  for (const lessons of [
+    ...[null, -1, 3, 0.5, false, '1'].map(answer => [{ ...a, exercise: { ...a.exercise, answer } }]),
+    [{ ...a, exercise: { ...a.exercise, answer: undefined } }],
+    [{ ...a, newStage: true }], [a, { ...b, newStage: 'true' }],
+    [a, { ...c, exercise: undefined }], [{ ...a, exercise: undefined }, c]
+  ]) {
+    assert.equal((await post([independent, { ...exam, lessons }])).status, 400);
+  }
+  assert.deepEqual(await get(), []);
+  await post(fixtures);
+  await put('c-1/drafts/count', 1);
+  await put('c-1/progress', { lesson: 'variables', point: 'exercise', offset: 42,
+    read: ['variables', 'conditions', 'loops'], completed: true });
+  const old = await get('versions/c-1/study');
+  {
+    using db = new DatabaseSync(join(testDir, 'empty', 'library.sqlite'));
+    db.exec('DROP TABLE attempt; DROP TABLE pass_record');
+  }
+  await restart();
+  assert.equal((await submit('count', old.published, 1, 1, 'c-1')).status, 400);
+  assert.deepEqual(await get('versions/c-1/study'), old);
+  assert.deepEqual(old.stages, []);
+  assert.deepEqual(old.attempts, []);
+});
+
+test('锁定内容、已读、草稿、交卷都由本机服务校验，客户端不能指定结果', async t => {
+  const { post, get, put, submit, raw } = await client(t);
+  await post(exam);
+  const url = 'versions/c-assess/study';
+  const before = await get(url);
+  const { published } = before;
+  assert.deepEqual(before.lessons[2], { id: 'loops', title: '循环与计数', locked: true });
+  assert.equal(before.drafts.repeat, undefined);
+  assert(!('answer' in before.lessons[0].exercise));
+  assert(!('explanation' in before.lessons[0].exercise));
+  const pos = { lesson: 'variables', read: [], point: 'text', offset: 0 };
+  for (const patch of [{ lesson: 'loops' }, { read: ['loops'] }]) {
+    assert.equal((await put('c-assess/progress', { ...pos, ...patch })).status, 403);
+  }
+  assert.equal((await put('c-assess/drafts/repeat', 0)).status, 403);
+  assert.equal((await submit('repeat', published, 1, 2)).status, 403);
+  assert.equal((await submit('missing', published, 1, 0)).status, 404);
+  assert.equal((await submit('count', published, 1, 1)).status, 409);
+  assert.deepEqual(await get(url), before);
+  await put('c-assess/drafts/count', 0);
+  const route = 'versions/c-assess/attempts/count';
+  const body = { published, choice: 0, revision: 1 };
+  assert.equal((await raw(JSON.stringify(body), route, { Origin: 'null' })).status, 403);
+  assert.equal((await post({ ...body, correct: true }, route)).status, 400);
+  assert.equal((await submit('count', published, 1, 1)).status, 409);
+  assert.equal((await submit('count', published, 1, 3)).status, 400);
+  assert.equal((await put('c-assess/attempts/count', 0)).status, 405);
+  assert.deepEqual((await get(url)).attempts, []);
+});
+
+test('同一草稿并发提交只记一次；按题重试、分阶段解锁、阅读和通过互不替代', async t => {
+  const { post, get, put, submit, restart } = await client(t);
+  await post([exam, independent]);
+  const url = 'versions/c-assess/study';
+  const { published } = await get(url);
+  await put('c-assess/drafts/count', 0);
+  await put('c-assess/drafts/branch', 0);
+  const send = () => submit('count', published, 1, 0);
+  const both = await Promise.all([send(), send()]);
+  assert.deepEqual(both.map(r => r.status), [200, 200]);
+  const wrong = await get(url);
+  assert.equal(wrong.attempts.length, 1);
+  assert.equal(wrong.attempts[0].correct, false);
+  assert.equal(wrong.lessons[0].exercise.explanation, exam.lessons[0].exercise.explanation);
+  assert.deepEqual(wrong.drafts.count, { value: null, revision: 2 });
+  assert.equal(wrong.drafts.branch.value, 0);
+  assert.equal((await get())[0].drafts, 1);
+  assert.equal((await put('c-assess/drafts/count', 1, 1)).status, 409);
+  await put('c-assess/drafts/count', 1, 2);
+  assert.equal((await send()).status, 409);
+  const partial = await (await submit('count', published, 3, 1)).json();
+  assert.deepEqual(partial.stages[0].correct, ['count']);
+  assert.equal(partial.stages[0].passed, null);
+  assert(partial.stages[1].locked);
+  const next = await (await submit('branch', published, 1, 0)).json();
+  assert(next.stages[0].passed);
+  assert.equal(next.stages[1].locked, false);
+  assert.equal(next.progress.value, null);
+  const read = { lesson: 'loops', point: 'text', read: ['variables', 'conditions', 'loops'], completed: true, offset: 0 };
+  assert.equal((await put('c-assess/progress', read)).status, 200);
+  await put('c-assess/drafts/repeat', 2);
+  assert.equal((await get())[0].passed, 1);
+  await submit('repeat', published, 1, 2);
+  await put('c-assess/progress', { ...read, read: [], completed: false }, 1);
+  await put('c-assess/drafts/count', 2, 4);
+  await submit('count', published, 5, 2);
+  await restart();
+  const result = await get(url);
+  assert.equal(result.stages[0].passed, next.stages[0].passed);
+  assert(result.stages[1].passed);
+  assert.deepEqual(result.attempts.map(a => a.correct), [false, true, true, true, false]);
+  assert(result.attempts.every(a => a.submitted > 0 && a.rule === 'all-correct-v1'));
+  const [row, other] = await get();
+  assert.equal(row.passed, 2);
+  assert.equal(row.drafts, 0);
+  assert.equal(row.submissions, 5);
+  assert(!row.progress.completed);
+  assert.equal(other.progress, null);
+});
+
+test('通过记录失败则撤销判题；过期删除、同 ID 重导、版本隔离及整课删除回滚', async t => {
+  const { post, get, put, remove, submit, testDir, restart } = await client(t);
+  const single = { ...exam, lessons: [exam.lessons[0]] };
+  const second = { ...single, version: 'other' };
+  await post([single, second]);
+  await put('c-assess/drafts/count', 1);
+  const [first, other] = await get();
+  const url = 'versions/c-assess/study';
+  const original = await get(url);
+  const send = () => submit('count', first.published, 1, 1);
+  {
+    using db = new DatabaseSync(join(testDir, 'empty', 'library.sqlite'));
+    db.exec(`CREATE TRIGGER fail BEFORE INSERT ON pass_record BEGIN SELECT RAISE(ABORT, 'test'); END`);
+    assert.equal((await send()).status, 500);
+    assert.deepEqual(await get(url), original);
+    db.exec('DROP TRIGGER fail');
+  }
+  assert.equal((await send()).status, 200);
+  assert.equal((await remove('c', 'version', [first])).status, 409);
+  assert.deepEqual((await get())[1], other);
+  await put('other/drafts/count', 1);
+  await submit('count', other.published, 1, 1, 'other');
+  const before = await get();
+  assert(before.every(row => row.passed === 1));
+  {
+    using db = new DatabaseSync(join(testDir, 'empty', 'library.sqlite'));
+    db.exec(`CREATE TRIGGER fail BEFORE DELETE ON attempt WHEN OLD.version='other'
+      BEGIN SELECT RAISE(ABORT, 'test'); END`);
+    assert.equal((await remove('c', 'course', before)).status, 500);
+    assert.deepEqual(await get(), before);
+    db.exec('DROP TRIGGER fail');
+  }
+  assert.equal((await remove('c', 'version', [before[0]])).status, 200);
+  await post(single);
+  await put('c-assess/drafts/count', 1);
+  assert.equal((await send()).status, 410);
+  assert.deepEqual((await get(url)).attempts, []);
+  assert.deepEqual((await get())[0], before[1]);
+  assert.equal((await remove('c', 'course', await get())).status, 200);
+  await restart();
+  await post([single, second]);
+  assert((await get()).every(row => !row.submissions && !row.passed && !row.drafts));
 });
 
 test('无效文件、批次、字段、路径和来源均拒绝，保留旧内容', async t => {
