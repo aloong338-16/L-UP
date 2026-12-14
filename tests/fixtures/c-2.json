@@ -1,0 +1,10 @@
+{
+  "course": "c", "version": "c-2", "title": "C 语言基础（新版）", "category": "编程",
+  "lessons": [
+    {
+      "id": "conditions", "title": "条件判断（新版）", "text": "条件成立时执行 if 分支，否则执行 else 分支。",
+      "example": "if (score >= 80) {\n    puts(\"Pass\");\n} else {\n    puts(\"Retry\");\n}",
+      "exercise": { "id": "branch", "prompt": "当 score 是 75 时会输出什么？", "options": ["Pass", "Retry", "没有输出"] }
+    }
+  ]
+}

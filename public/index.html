@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>L-UP · 学习首页</title>
+  <link rel="stylesheet" href="/style.css">
+  <script defer src="/lucide.js"></script>
+  <script type="module" src="/app.js"></script>
+</head>
+<body>
+  <header><div class="bar wrap" id="bar"></div></header>
+  <div id="alert" role="alert" hidden></div>
+  <main class="wrap" id="page" aria-busy="true"></main>
+  <dialog id="deletion" aria-labelledby="delete-title" aria-describedby="delete-warning">
+    <div class="dialog-bar"><h2 id="delete-title">删除课程</h2></div>
+    <div class="editor">
+      <strong id="delete-name"></strong>
+      <fieldset id="delete-scope">
+        <legend>删除范围</legend>
+        <label><input type="radio" name="scope" value="version">仅当前版本</label>
+        <label><input type="radio" name="scope" value="course">整门课程（全部版本）</label>
+      </fieldset>
+      <ul id="delete-list" aria-live="polite"></ul>
+      <p id="delete-warning">以上版本的课程内容、阅读进度和未提交草稿将永久删除，无法撤销。原始文件不受影响。</p>
+      <p id="delete-error" role="alert" hidden></p>
+    </div>
+    <div class="dialog-bar">
+      <button id="delete-cancel" autofocus>取消</button>
+      <button id="delete-confirm"><i data-lucide="trash-2"></i><span></span></button>
+    </div>
+  </dialog>
+  <dialog id="publisher" aria-labelledby="publish-title">
+    <form>
+      <div class="dialog-bar">
+        <h2 id="publish-title"></h2>
+        <button type="button" data-close title="关闭" aria-label="关闭"><i data-lucide="x"></i></button>
+      </div>
+      <div class="editor">
+        <fieldset id="file-fields">
+          <label>课程文件 · UTF-8 JSON，最大 1 MiB
+            <input type="file" name="file" accept=".json,application/json" required>
+          </label>
+          <small>每次最多 20 个版本。已有版本不会被覆盖。</small>
+        </fieldset>
+        <fieldset id="manual-fields">
+          <div class="pair">
+            <label>课程名称<input name="title" required maxlength="100"></label>
+            <label>分类<input name="category" maxlength="30" placeholder="未分类"></label>
+          </div>
+          <details>
+            <summary>课程与版本 ID</summary>
+            <div class="pair">
+              <label>课程 ID<input name="course" required pattern="[A-Za-z0-9_\-]{1,64}"></label>
+              <label>版本 ID<input name="version" required pattern="[A-Za-z0-9_\-]{1,64}"></label>
+            </div>
+            <small>同一课程 ID 下的新版本单独保存进度。</small>
+          </details>
+          <div id="lessons"></div>
+          <button type="button" id="add-lesson"><i data-lucide="plus"></i>添加小节</button>
+        </fieldset>
+      </div>
+      <div id="publish-error" role="alert" hidden></div>
+      <div class="dialog-bar">
+        <button type="button" data-close>取消</button>
+        <button class="primary" type="submit"></button>
+      </div>
+    </form>
+  </dialog>
+  <template id="lesson-template">
+    <fieldset class="lesson-fields">
+      <div class="heading">
+        <h3></h3>
+        <button type="button" data-remove title="删除小节" aria-label="删除小节"><i data-lucide="trash-2"></i></button>
+      </div>
+      <label>小节标题<input name="heading" maxlength="100" required></label>
+      <label>正文<textarea name="text" rows="4" required maxlength="30000"></textarea></label>
+      <details>
+        <summary>示例与单选题（可选）</summary>
+        <label>示例<textarea name="example" rows="2" maxlength="10000"></textarea></label>
+        <label>示例说明<textarea name="note" rows="2" maxlength="3000"></textarea></label>
+        <label>单选题目<input name="prompt" maxlength="1000"></label>
+        <label>选项（每行一项，共 2 至 8 项）<textarea name="options" rows="3"></textarea></label>
+      </details>
+    </fieldset>
+  </template>
+</body>
+</html>

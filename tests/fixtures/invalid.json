@@ -1,0 +1,9 @@
+[
+  {
+    "course": "rollback", "version": "rollback-1", "title": "不应入库",
+    "lessons": [{ "id": "one", "title": "第一节", "text": "后续有错误时，本节也不会保存。" }]
+  },
+  {
+    "course": "broken", "version": "broken-1", "title": "无效的空目录", "lessons": []
+  }
+]

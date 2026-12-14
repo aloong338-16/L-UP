@@ -1,0 +1,156 @@
+import { createServer } from 'node:http';
+import { existsSync, mkdirSync, readFileSync, realpathSync } from 'node:fs';
+import { homedir, tmpdir } from 'node:os';
+import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path';
+import { deleteCourse, listCourses, openLibrary, Problem, publish, save, study } from './library.mjs';
+
+const root = import.meta.dirname;
+const personal = join(process.env.LOCALAPPDATA || join(homedir(), '.local', 'share'), 'L-UP');
+const demo = join(tmpdir(), 'L-UP-experience');
+const files = new Map([
+  ['/', ['public/index.html', 'text/html']],
+  ['/app.js', ['public/app.js', 'text/javascript']],
+  ['/publisher.js', ['public/publisher.js', 'text/javascript']],
+  ['/style.css', ['public/style.css', 'text/css']],
+  ['/lucide.js', ['node_modules/lucide/dist/umd/lucide.min.js', 'text/javascript']],
+]);
+
+// Resolve existing ancestors too, so a junction cannot redirect a new library into the repo.
+function canonical(path) {
+  if (existsSync(path)) return realpathSync(path);
+  if (dirname(path) === path) throw new Error('数据目录不存在');
+  return join(canonical(dirname(path)), basename(path));
+}
+
+function inside(base, path) {
+  const diff = relative(base, path);
+  return !isAbsolute(diff) && diff !== '..' && !diff.startsWith(`..${sep}`);
+}
+
+function pathsFor(testDir) {
+  const normal = canonical(personal);
+  const experience = canonical(demo);
+  const repo = canonical(root);
+  const temp = canonical(tmpdir());
+  const overlap = (a, b) => inside(a, b) || inside(b, a);
+  if (testDir !== undefined) {
+    if (!testDir || !isAbsolute(testDir)) throw new Error('请指定独立临时测试目录');
+    const test = realpathSync(testDir);
+    if (!inside(temp, test) || test === temp || overlap(test, normal) ||
+        overlap(test, experience) || overlap(test, repo)) throw new Error('测试目录未隔离');
+    return [join(test, 'empty'), join(test, 'demo')];
+  }
+  if (overlap(normal, experience) || overlap(repo, normal) || overlap(repo, experience)) {
+    throw new Error('学习库与仓库必须使用独立目录');
+  }
+  return [normal, experience];
+}
+
+async function readJSON(req, limit = 16384) {
+  if (req.headers['content-type']?.split(';')[0] !== 'application/json') {
+    throw new Problem(415, '需要 JSON');
+  }
+  const chunks = [];
+  let size = 0;
+  for await (const chunk of req) {
+    size += chunk.length;
+    if (size > limit) throw new Problem(413, `请求过大，最多 ${limit / 1024} KiB`);
+    chunks.push(chunk);
+  }
+  try {
+    return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(chunks)));
+  } catch {
+    throw new Problem(400, '无效的 JSON，请检查文件格式和 UTF-8 编码');
+  }
+}
+
+export function createApp({ testDir, testing = false } = {}) {
+  if (testing && !testDir) throw new Error('请指定独立临时测试目录');
+  const paths = pathsFor(testDir);
+  const libraries = new Map();
+  function library(isDemo) {
+    if (!libraries.has(isDemo)) {
+      const dir = paths[Number(isDemo)];
+      const file = join(dir, 'library.sqlite');
+      if (canonical(file) !== file) throw new Error('学习库路径被重定向');
+      mkdirSync(dir, { recursive: true, mode: 0o700 });
+      libraries.set(isDemo, openLibrary(file, isDemo));
+    }
+    return libraries.get(isDemo);
+  }
+
+  const server = createServer(async (req, res) => {
+    res.setHeader('Content-Security-Policy', "default-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'");
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Cache-Control', 'no-store');
+    function json(status, data) {
+      res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' });
+      res.end(JSON.stringify(data));
+    }
+    try {
+      const host = `127.0.0.1:${req.socket.localPort}`;
+      if (req.headers.host !== host || (req.method !== 'GET' && req.headers.origin !== `http://${host}`)) {
+        throw new Problem(403, '只接受本机同源请求');
+      }
+      if (req.method === 'GET' && files.has(req.url)) {
+        const [path, type] = files.get(req.url);
+        res.setHeader('Content-Type', `${type}; charset=utf-8`);
+        if (req.url === '/' && testing) {
+          const html = readFileSync(join(root, path), 'utf8');
+          return res.end(html.replace('<html ', '<html data-preview '));
+        }
+        return res.end(readFileSync(join(root, path)));
+      }
+      if (req.method === 'POST' && ['/api/courses', '/api/courses/import'].includes(req.url)) {
+        const body = await readJSON(req, 1024 * 1024);
+        return json(201, publish(library(false), body, req.url.endsWith('/import') ? 'json' : 'manual'));
+      }
+      const deletion = /^\/api\/courses\/([\w-]{1,64})$/.exec(req.url);
+      if (req.method === 'DELETE' && deletion) {
+        const body = await readJSON(req, 1024 * 1024);
+        return json(200, deleteCourse(library(false), deletion[1], body));
+      }
+      const match = /^\/api(\/demo)?\/(courses|versions\/([\w-]+)\/(study|progress|drafts\/[\w-]+))$/.exec(req.url);
+      if (!match) throw new Problem(404, '找不到资源');
+      const [, mode, route, version, resource] = match;
+      const isDemo = Boolean(mode);
+      if (route === 'courses' && req.method === 'GET') {
+        return json(200, listCourses(library(isDemo)));
+      }
+      if (resource === 'study' && req.method === 'GET') {
+        return json(200, study(library(isDemo), version));
+      }
+      if (resource && resource !== 'study' && req.method === 'PUT') {
+        const body = await readJSON(req);
+        return json(200, save(library(isDemo), version, resource, body));
+      }
+      throw new Problem(405, '请求方法无效');
+    } catch (error) {
+      if (error instanceof Problem) json(error.status, { message: error.message, current: error.current });
+      else json(500, { message: '本地服务读写失败，请检查存储空间或目录权限' });
+    }
+  });
+  server.on('close', () => {
+    for (const db of libraries.values()) db.close();
+  });
+  return server;
+}
+
+if (import.meta.main) {
+  const server = createApp();
+  const port = Number(process.env.PORT || 4310);
+  server.once('error', error => {
+    if (error.code === 'EADDRINUSE') {
+      console.error(`端口 ${port} 已被占用，本次未启动新服务。`);
+      console.error(`若 L-UP 已在运行，可直接访问 http://127.0.0.1:${port}/`);
+      console.error('要重启，请在原启动窗口按 Ctrl+C 停止服务，再运行 npm start。其他程序占用端口时请按 README 更换端口。');
+    } else {
+      console.error(`L-UP 启动失败：${error.message}`);
+    }
+    process.exitCode = 1;
+  });
+  server.listen(port, '127.0.0.1', () => {
+    console.log(`L-UP 已启动：http://127.0.0.1:${server.address().port}/`);
+    console.log('请保留此窗口。停止服务请在此按 Ctrl+C。');
+  });
+}
