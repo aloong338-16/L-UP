@@ -185,6 +185,38 @@ dialog:has(#manual-fields[hidden]) { width: min(470px, 94%); }
 .course-row:nth-child(even) .cover { background: #c66850; }
 [data-delete] { width: 40px; height: 40px; color: var(--muted); border-radius: 6px; flex: none; }
 button[data-delete]:hover:not(:disabled) { color: var(--danger); background: var(--bg); }
+.course-row [data-pack-export] { width: 36px; height: 40px; color: var(--green); border-radius: 6px; flex: none; }
+.course-row [data-pack-export]:hover { background: var(--mint); }
+#course-transfer { overflow-wrap: anywhere; }
+#course-transfer .dialog-bar { gap: 12px; flex-wrap: wrap; }
+#pack-file[hidden] { display: none; }
+.pack-reselect { margin-top: 14px; color: var(--green); font-size: 14px; }
+.pack-meta { display: grid; gap: 4px; border-bottom: 1px solid var(--line); padding-bottom: 12px; margin-bottom: 12px; }
+.pack-modes { margin-bottom: 8px; font-size: 14px; }
+.pack-modes legend { color: var(--muted); margin-bottom: 4px; }
+.editor .pack-modes label { display: flex; align-items: center; gap: 8px; padding: 6px 0; margin: 0; cursor: pointer; }
+.pack-modes input { width: 16px; height: 16px; flex: none; cursor: pointer; }
+.pack-warning, .pack-alert { padding: 10px 12px; border-radius: 6px; color: var(--danger); background: var(--sand); }
+.pack-compare { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 223px), 1fr)); gap: 14px; }
+.pack-compare:has(.pack-summary + .pack-summary) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.pack-summary { border-top: 1px solid var(--line); padding-top: 10px; min-width: 0; font-size: 14px; }
+.pack-summary h3 { font-size: 15px; }
+.pack-summary dl { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 6px 12px; }
+.pack-summary dt { color: var(--muted); }
+.pack-summary dd { margin: 0; }
+.pack-summary dd small { display: block; font-size: 12px; }
+.pack-summary ul { padding-left: 18px; }
+.pack-conflicts { border-block: 1px solid var(--line); margin: 12px 0; padding: 12px 0; }
+.pack-conflicts h3 { color: var(--danger); font-size: 15px; }
+.pack-conflicts fieldset + fieldset { margin-top: 8px; }
+.pack-conflicts legend { margin: 6px 0; font-size: 14px; font-weight: 600; }
+.pack-choices { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.editor .pack-choices label { display: flex; align-items: start; gap: 8px; min-width: 0; padding: 8px; margin: 0;
+  border: 1px solid var(--line); cursor: pointer; }
+.editor .pack-choices label:has(input:checked) { border-color: var(--green); }
+.pack-choices input { width: 15px; height: 15px; margin: 3px 0; cursor: pointer; }
+.pack-choices span, .pack-choices small { display: block; min-width: 0; }
+.pack-choices small { font-size: 12px; font-weight: 400; }
 #deletion { width: min(480px, 94%); overflow-wrap: anywhere; }
 #delete-scope legend { font-size: 14px; color: var(--muted); margin-bottom: 6px; }
 #delete-scope label { display: flex; padding: 9px; gap: 10px; margin-bottom: 4px; cursor: pointer; }

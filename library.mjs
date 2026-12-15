@@ -1,6 +1,7 @@
 import { DatabaseSync } from 'node:sqlite';
 import { readFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
+import { trackRecordChange } from './learning-sync.mjs';
 
 export class Problem extends Error {
   constructor(status, message, current) {
@@ -113,11 +114,17 @@ export function insertCourses(db, courses, source) {
   }
   const insert = db.prepare('INSERT INTO course_version VALUES (?, ?, ?, ?, ?, ?)');
   const record = db.prepare('INSERT INTO publication VALUES (?, ?, ?)');
-  const now = Date.now();
+  const now = publicationStamp();
   for (const { version, course, title, symbol, category, lessons } of courses) {
     insert.run(version, course, title, symbol, category, JSON.stringify(lessons));
     record.run(version, source, now);
   }
+}
+
+let lastPublication = 0;
+export function publicationStamp(previous = 0) {
+  lastPublication = Math.max(Date.now(), lastPublication + 1, previous + 1);
+  return lastPublication;
 }
 
 export function publish(db, body, source) {
@@ -155,6 +162,10 @@ export function openLibrary(file, demo) {
           version TEXT REFERENCES course_version(id), stage INTEGER NOT NULL,
           passed INTEGER NOT NULL, rule TEXT NOT NULL, PRIMARY KEY (version, stage)
         );
+        CREATE TABLE IF NOT EXISTS record_replica (id INTEGER PRIMARY KEY, secret TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS record_clock (
+          version TEXT PRIMARY KEY REFERENCES course_version(id) ON DELETE CASCADE, clocks TEXT NOT NULL
+        );
         CREATE TABLE IF NOT EXISTS route (
           id TEXT PRIMARY KEY, title TEXT NOT NULL, active INTEGER NOT NULL, revision INTEGER NOT NULL
         );
@@ -171,6 +182,11 @@ export function openLibrary(file, demo) {
           version TEXT UNIQUE REFERENCES course_version(id) ON DELETE CASCADE
         );
       `);
+      const attemptColumns = new Set(db.prepare('PRAGMA table_info(attempt)').all().map(column => column.name));
+      if (!attemptColumns.has('event')) db.exec('ALTER TABLE attempt ADD COLUMN event TEXT; ALTER TABLE attempt ADD COLUMN sequence INTEGER');
+      if (!db.prepare('SELECT 1 FROM record_replica WHERE id=1').get()) {
+        db.prepare('INSERT INTO record_replica VALUES (1, ?)').run(randomUUID());
+      }
       const kind = demo ? 'demo' : 'personal';
       const existing = db.prepare('SELECT kind FROM library').get();
       if (existing && existing.kind !== kind) throw new Error('学习库类型不匹配');
@@ -331,9 +347,9 @@ function readState(db, version, resource) {
   return row ? { revision: row.revision, value: JSON.parse(row.value) } : { revision: 0, value: null };
 }
 
-const rule = 'all-correct-v1';
+export const rule = 'all-correct-v1';
 
-function stagesFor(lessons) {
+export function stagesFor(lessons) {
   const stages = [];
   for (const lesson of lessons) {
     if (!stages.length || lesson.newStage) {
@@ -391,7 +407,7 @@ function checkUnlocked(db, version, lessons, ids) {
   }
 }
 
-function validate(lessons, resource, value) {
+export function validateStudyValue(lessons, resource, value) {
   if (resource !== 'progress') {
     const lesson = lessons.find(item => item.exercise && `drafts/${item.exercise.id}` === resource);
     if (!lesson) throw new Problem(404, '题目不属于此课程版本');
@@ -400,16 +416,19 @@ function validate(lessons, resource, value) {
     }
     return value;
   }
-  const { lesson, point, read, offset, completed = false } = value ?? {};
+  const { lesson, point, read, offset, completed = false, viewport } = value ?? {};
   const current = lessons.find(item => item.id === lesson);
   const ids = new Set(lessons.map(item => item.id));
   if (!current || !['text', 'example', 'exercise'].includes(point) || !current[point] ||
       !Array.isArray(read) || read.length > lessons.length || !read.every(id => ids.has(id)) ||
       typeof completed !== 'boolean' || (completed && new Set(read).size !== lessons.length) ||
-      !Number.isSafeInteger(offset) || offset < 0 || offset > 1_000_000) {
+      !Number.isSafeInteger(offset) || offset < 0 || offset > 1_000_000 ||
+      (viewport != null && (!Array.isArray(viewport) || viewport.length !== 2 ||
+        !viewport.every(size => Number.isSafeInteger(size) && size > 0 && size <= 100_000)))) {
     throw new Problem(400, '阅读位置无效');
   }
-  return { lesson, point, read: [...new Set(read)], offset, ...(completed && { completed }) };
+  return { lesson, point, read: [...new Set(read)], offset, ...(completed && { completed }),
+    ...(viewport !== undefined && { viewport }) };
 }
 
 export function save(db, version, resource, body) {
@@ -419,9 +438,9 @@ export function save(db, version, resource, body) {
   return transaction(db, () => {
     const { lessons, published } = versionFor(db, version);
     if (body.published !== undefined && body.published !== published) {
-      throw new Problem(410, '原课程版本已删除并重新导入');
+      throw new Problem(410, '原课程版本已重新导入或学习记录已替换，请重新打开');
     }
-    const value = validate(lessons, resource, body.value);
+    const value = validateStudyValue(lessons, resource, body.value);
     const ids = resource === 'progress' ? [value.lesson, ...value.read] :
       [lessons.find(l => l.exercise && `drafts/${l.exercise.id}` === resource).id];
     checkUnlocked(db, version, lessons, ids);
@@ -429,6 +448,7 @@ export function save(db, version, resource, body) {
     if (current.revision !== body.revision) {
       throw new Problem(409, '另一个窗口已保存了不同的版本', current);
     }
+    trackRecordChange(db, version, resource, current.value, value);
     const revision = current.revision + 1;
     db.prepare(`INSERT INTO state VALUES (?, ?, ?, ?, ?)
       ON CONFLICT(version, resource) DO UPDATE SET
@@ -444,9 +464,9 @@ export function submit(db, version, question, body) {
   if (!Number.isSafeInteger(revision) || revision < 1) invalid('提交答案', '请先保存草稿');
   return transaction(db, () => {
     const { lessons, published } = versionFor(db, version);
-    if (body.published !== published) throw new Problem(410, '原课程版本已删除并重新导入');
+    if (body.published !== published) throw new Problem(410, '原课程版本已重新导入或学习记录已替换，请重新打开');
     const resource = `drafts/${question}`;
-    validate(lessons, resource, choice);
+    validateStudyValue(lessons, resource, choice);
     const { stages } = assessment(db, version, lessons);
     const stage = stages.find(s => s.questions.includes(question));
     if (!stage) throw new Problem(400, '此题没有标准答案，不能提交');
@@ -462,8 +482,11 @@ export function submit(db, version, question, body) {
     const { exercise } = lessons.find(l => l.exercise?.id === question);
     const correct = choice === exercise.answer;
     const now = Date.now();
-    db.prepare('INSERT INTO attempt VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
-      .run(version, question, revision, choice, Number(correct), now, stage.number, rule);
+    const { count } = db.prepare('SELECT count(*) AS count FROM attempt WHERE version=?').get(version);
+    db.prepare(`INSERT INTO attempt (version, question, revision, choice, correct, submitted, stage, rule, event, sequence)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+      .run(version, question, revision, choice, Number(correct), now, stage.number, rule, randomUUID(), count + 1);
+    trackRecordChange(db, version, resource, draft.value, null);
     db.prepare(`UPDATE state SET revision=revision+1, value='null', updated=? WHERE version=? AND resource=?`)
       .run(now, version, resource);
     if (correct && !stage.passed && stage.questions.every(q => q === question || stage.correct.includes(q))) {

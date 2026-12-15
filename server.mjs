@@ -4,6 +4,7 @@ import { homedir, tmpdir } from 'node:os';
 import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path';
 import { createAI } from './ai.mjs';
 import { generations } from './generation.mjs';
+import { courseTransfer, packLimit } from './transfer.mjs';
 import { changeRoute, deleteCourse, listCourses, openLibrary, Problem, publish, routeLibrary, routeStudy, save, study, submit } from './library.mjs';
 
 const root = import.meta.dirname;
@@ -14,6 +15,7 @@ const files = new Map([
   ['/app.js', ['public/app.js', 'text/javascript']],
   ['/shared.js', ['public/shared.js', 'text/javascript']],
   ['/publisher.js', ['public/publisher.js', 'text/javascript']],
+  ['/transfer.js', ['public/transfer.js', 'text/javascript']],
   ['/routes.js', ['public/routes.js', 'text/javascript']],
   ['/ai.js', ['public/ai.js', 'text/javascript']],
   ['/generation.js', ['public/generation.js', 'text/javascript']],
@@ -75,6 +77,7 @@ export function createApp({ testDir, testing = false, mock } = {}) {
   if (testing && !testDir) throw new Error('请指定独立临时测试目录');
   const paths = pathsFor(testDir);
   const libraries = new Map();
+  const transfer = courseTransfer();
   let ai;
   function library(isDemo) {
     if (!libraries.has(isDemo)) {
@@ -123,6 +126,19 @@ export function createApp({ testDir, testing = false, mock } = {}) {
       if (req.method === 'POST' && ['/api/courses', '/api/courses/import'].includes(req.url)) {
         const body = await readJSON(req, 1024 * 1024);
         return json(201, publish(library(false), body, req.url.endsWith('/import') ? 'json' : 'manual'));
+      }
+      const pack = /^\/api\/versions\/([\w-]{1,64})\/pack$/.exec(req.url);
+      if (req.method === 'POST' && pack) {
+        const body = await readJSON(req);
+        return json(200, transfer.download(library(false), pack[1], body));
+      }
+      if (req.method === 'POST' && req.url === '/api/course-packs/preview') {
+        const body = await readJSON(req, packLimit);
+        return json(200, transfer.preview(library(false), body));
+      }
+      if (req.method === 'POST' && req.url === '/api/course-packs/import') {
+        const body = await readJSON(req, packLimit + 64 * 1024);
+        return json(200, transfer.import(library(false), body));
       }
       const deletion = /^\/api\/courses\/([\w-]{1,64})$/.exec(req.url);
       if (req.method === 'DELETE' && deletion) {

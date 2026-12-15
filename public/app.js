@@ -3,6 +3,7 @@ import { escape, icon, request } from './shared.js';
 import { renderRoutes } from './routes.js';
 import { renderAI, explainLesson } from './ai.js';
 import { renderGeneration } from './generation.js';
+import { openPackExport, openPackImport } from './transfer.js';
 
 const bar = document.querySelector('#bar');
 const page = document.querySelector('#page');
@@ -46,6 +47,7 @@ function publishActions() {
   return `<div class="publish-actions">
     <button class="secondary" data-go="generate/">${icon('sparkles')}AI 建课</button>
     <button class="secondary" data-publish="import">${icon('file-up')}导入 JSON</button>
+    <button class="secondary" data-pack-import>${icon('package-open')}导入离线包</button>
     <button class="primary" data-publish="manual">${icon('plus')}新建课程</button>
   </div>`;
 }
@@ -68,7 +70,8 @@ function emptyLibrary() {
 function card(course) {
   const { id, progress, total, title, symbol, category, drafts } = course;
   const count = progress?.read.length ?? 0;
-  const source = { manual: '手动创建', json: 'JSON 导入', ai: 'AI 生成' }[course.source] ?? '本地课程';
+  const source = { manual: '手动创建', json: 'JSON 导入', ai: 'AI 生成',
+    pack: '离线包导入', 'pack-ai': '离线包导入 · AI 生成' }[course.source] ?? '本地课程';
   const detail = view === 'library' ? `${source} · 课程 ${escape(course.course)} · ` : '';
   const status = progress?.completed ? '阅读已完成' : progress ? `已读 ${count} / ${total} 节` : '未开始';
   const assessed = course.stages > 0;
@@ -87,6 +90,9 @@ function card(course) {
   </button>`;
   if (demo || view !== 'library') return open;
   return `<div class="course-row">${open}
+    <button data-pack-export="${escape(id)}" title="导出课程" aria-label="导出课程 ${escape(title)}，版本 ${escape(id)}">
+      ${icon('download')}
+    </button>
     <button data-delete="${escape(id)}" title="删除课程" aria-label="删除课程 ${escape(title)}，版本 ${escape(id)}">
       ${icon('trash-2')}
     </button>
@@ -274,12 +280,13 @@ function renderStudy() {
     </aside>
     <article>
       <div class="toolbar"><span>第 ${index + 1} 节 / 共 ${lessons.length} 节</span>
-        ${demo ? '' : `<button id="explain" title="AI 讲解" aria-label="AI 讲解">${icon('message-circle-question')}</button>`}
+        ${demo ? '' : `<button id="explain" title="AI 讲解" aria-label="AI 讲解">${icon('message-circle-question')}</button>
+          <button data-pack-export="${escape(id)}" title="导出课程" aria-label="导出课程">${icon('download')}</button>`}
         <span role="status" id="status"></span>
         <button id="save" title="手动保存" aria-label="手动保存">${icon('save')}</button>
       </div>
       <section data-point="text"><h1>${escape(current.title)}</h1>
-        ${course.source === 'ai' ? '<small>通用 AI 生成 · 未联网取材，内容与答案请自行核对</small>' : ''}
+        ${['ai', 'pack-ai'].includes(course.source) ? '<small>通用 AI 生成 · 未联网取材，内容与答案请自行核对</small>' : ''}
         <p>${escape(current.text)}</p></section>
       ${current.example ? `<section data-point="example"><h3>示例</h3><pre>${escape(current.example)}</pre>
         ${current.note ? `<p>${escape(current.note)}</p>` : ''}</section>` : ''}
@@ -340,12 +347,15 @@ function position(patch) {
   const previous = s.progress.value;
   const next = { ...previous, ...s.scrollPatch, ...patch };
   clearScroll(s);
-  if (Object.keys(next).some(key => next[key] !== previous[key])) change('progress', next);
+  if (Object.keys(next).some(key => next[key] !== previous[key])) {
+    change('progress', { ...next, viewport: [innerWidth, innerHeight] });
+  }
   else updateStatus();
 }
 
 function describe(s, key, value) {
   if (key === 'progress') {
+    if (!value) return '未开始';
     const lesson = s.lessons.find(item => item.id === value.lesson);
     const read = s.lessons.filter(item => value.read.includes(item.id)).map(item => item.title);
     const point = { text: '讲解', example: '示例', exercise: '练习' }[value.point];
@@ -358,7 +368,7 @@ function describe(s, key, value) {
 function showFailure(s) {
   const { key, current } = s.error;
   if (s.error.gone) {
-    alertBox.innerHTML = '原课程版本已删除，本页修改无法保存。<button data-resolve="discard">放弃本页修改并返回课程库</button>';
+    alertBox.innerHTML = '课程版本已删除或记录已更新，本页修改无法保存。<button data-resolve="discard">放弃本页修改并返回课程库</button>';
     alertBox.hidden = false;
     return;
   }
@@ -512,6 +522,13 @@ async function navigate(target, nextDemo = demo, notice = '', makeup = false) {
     else renderLibrary(notice);
     lucide.createIcons();
     scrollTo(0, session?.progress.value.offset ?? 0);
+    const saved = session?.progress.value;
+    if (!makeup && saved?.viewport !== undefined &&
+        (saved.viewport === null || saved.viewport[0] !== innerWidth || saved.viewport[1] !== innerHeight)) {
+      const anchor = page.querySelector(`[data-point=${saved.point}]`);
+      if (anchor) scrollBy(0, anchor.getBoundingClientRect().top -
+        page.querySelector('.toolbar').getBoundingClientRect().bottom - 10);
+    }
     // A shorter layout can clamp the restored offset. Opening it is not a new edit.
     if (session) session.restoredOffset = Math.round(scrollY);
     if (makeup) page.querySelector('[data-point=exercise]')?.scrollIntoView({ block: 'center' });
@@ -531,6 +548,20 @@ async function navigate(target, nextDemo = demo, notice = '', makeup = false) {
   }
 }
 
+async function exportVersion(id, button) {
+  const course = courses.find(c => c.id === id);
+  const current = session;
+  if (current) {
+    switching = page.inert = true;
+    try {
+      if (!(await flush(current))) return showFailure(current);
+    } finally {
+      switching = page.inert = false;
+    }
+  }
+  openPackExport({ ...course, published: current?.published ?? course.published }, button);
+}
+
 document.addEventListener('click', event => {
   const button = event.target.closest('button');
   if (!button || switching) return;
@@ -543,6 +574,10 @@ document.addEventListener('click', event => {
     lucide.createIcons();
   } else if (button.id === 'retry') retry();
   else if (button.dataset.delete) confirmDeletion(button.dataset.delete);
+  else if (!demo && button.dataset.packExport) exportVersion(button.dataset.packExport, button);
+  else if (!demo && button.hasAttribute('data-pack-import')) {
+    openPackImport(notice => navigate('library', false, notice));
+  }
   else if (publish) openPublisher(publish === 'import', notice => navigate('library', false, notice));
   else if (resolve) resolveError(resolve);
   else if (go === 'demo' || go === 'exit') navigate('home', go === 'demo');
