@@ -184,6 +184,9 @@ export function openLibrary(file, demo) {
       `);
       const attemptColumns = new Set(db.prepare('PRAGMA table_info(attempt)').all().map(column => column.name));
       if (!attemptColumns.has('event')) db.exec('ALTER TABLE attempt ADD COLUMN event TEXT; ALTER TABLE attempt ADD COLUMN sequence INTEGER');
+      if (!db.prepare("SELECT 1 FROM pragma_table_info('generation_job') WHERE name='custom'").get()) {
+        db.exec('ALTER TABLE generation_job ADD COLUMN custom TEXT');
+      }
       if (!db.prepare('SELECT 1 FROM record_replica WHERE id=1').get()) {
         db.prepare('INSERT INTO record_replica VALUES (1, ?)').run(randomUUID());
       }

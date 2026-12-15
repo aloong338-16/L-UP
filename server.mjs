@@ -117,7 +117,7 @@ export function createApp({ testDir, testing = false, mock } = {}) {
         const body = req.method === 'GET' ? undefined : await readJSON(req);
         return json(200, generations(library(false), req.method, jobs[1], body));
       }
-      const aiPath = /^\/api\/ai(?:\/(general|search|policy)(?:\/(test|explain|models|outline|chapter))?)?$/.exec(req.url);
+      const aiPath = /^\/api\/ai(?:\/(general|search|policy)(?:\/(test|explain|models|diagnosis|outline|chapter))?)?$/.exec(req.url);
       if (aiPath) {
         const body = req.method === 'GET' ? undefined : await readJSON(req);
         ai ??= createAI(library(false), { testing: testDir !== undefined, mock });

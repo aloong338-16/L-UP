@@ -492,7 +492,7 @@ async function navigate(target, nextDemo = demo, notice = '', makeup = false) {
     if (session && !(await flush(session))) return;
     // A slash keeps the route namespace separate from valid course IDs such as "routes".
     const path = !nextDemo && /^routes\/(?:([a-f0-9-]{36})(?:\/([\w-]+))?)?$/.exec(target);
-    const generation = !nextDemo && /^generate\/([a-f0-9-]{36})?$/.exec(target);
+    const generation = !nextDemo && /^generate\/(custom|[a-f0-9-]{36})?$/.exec(target);
     const jobs = generation && await request('/api/generations');
     const ai = generation || (!nextDemo && target === 'ai/') ? await request('/api/ai') : null;
     const catalog = path && !path[2] ? await request('/api/routes') : null;

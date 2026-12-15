@@ -259,7 +259,7 @@ function roleSection(data, role) {
 
 function history(events) {
   const status = { ok: '成功', failed: '失败', unknown: '结果未知' };
-  const actions = { models: '拉取模型', test: '测试连接', explain: '讲解', outline: '生成大纲', chapter: '生成章节' };
+  const actions = { models: '拉取模型', test: '测试连接', explain: '讲解', diagnosis: '生成诊断题', outline: '生成大纲', chapter: '生成章节' };
   return events.length ? `<ul>${events.map(event => `<li>
     <time>${new Date(event.started).toLocaleString('zh-CN', { hour12: false })}</time>
     <span>${names[event.role]} · ${actions[event.action]}</span>

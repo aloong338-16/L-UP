@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
 import { prepareGeneration, sampleChapter, setup, simulate } from './helpers.mjs';
+import { firstChapters, profiles, sampleDiagnosis, subject } from './custom-fixture.mjs';
 
 const topic = { topic: '分数入门', depth: '入门' };
 const outline = { title: '分数与生活', chapters: ['未选内容不可发送', '纸带与等份'] };
@@ -215,4 +216,109 @@ test('M05：发布事务失败不留半课，服务重启和锁过期后从已�
   await api('ai/general/chapter', consent(resumed, 3));
   assert.equal(calls.length, 3);
   assert.equal((await api('courses')).length, 1);
+});
+
+test('M06：同主题不同基础、部分作答和重启、重排起点、逐步授权及离线包隔离', async t => {
+  const { api, calls, restart } = await client(t);
+  const get = async id => (await api('generations')).find(item => item.id === id);
+  const save = (job, data, status) => api(`generations/${job.id}`, { revision: job.revision, ...data }, status, 'PUT');
+  const jobs = [];
+  for (const { needs, answers } of profiles) {
+    const job = await api('generations', { ...subject, needs });
+    await api('ai/general/diagnosis', { ...consent(job), confirm: false }, 400);
+    const prepared = await save(job, { needs });
+    await api('ai/general/diagnosis', consent(job), 409);
+    await api('ai/general/diagnosis', consent(prepared));
+    const ready = await get(job.id);
+    assert(ready.custom.questions.every(item => !Object.hasOwn(item, 'answer') && !Object.hasOwn(item, 'answerText')));
+    await save(ready, { answers: [0, 1, 3] }, 400);
+    await save(ready, { answers, results: [] }, 400);
+    const partial = await save(ready, { answers: [answers[0], null, null] });
+    assert.equal(partial.custom.results, null);
+    await api('ai/general/outline', consent(partial), 409);
+    const scored = await save(partial, { answers });
+    await save(ready, { answers }, 409);
+    jobs.push(scored);
+  }
+  assert.equal(calls.length, 2);
+  assert.deepEqual(jobs[0].custom.questions, jobs[1].custom.questions);
+  assert.deepEqual(jobs.map(job => job.custom.results.map(item => item.result)), [
+    ['待复核', '不确定', '不确定'], ['答对', '答对', '答对']
+  ]);
+  assert.deepEqual(await api('courses'), []);
+  await restart();
+  for (const job of jobs) assert.deepEqual(await get(job.id), job);
+  assert.equal((await api('ai')).used, 2);
+  await api('ai/general', { ...config, revision: 2 }, 200, 'PUT');
+  const generated = [];
+  for (const [index, job] of jobs.entries()) {
+    await api('ai/general/outline', consent(job, 3));
+    const suggested = await get(job.id);
+    assert.equal(suggested.outline.chapters[suggested.selected], firstChapters[index]);
+    const chapters = [...suggested.outline.chapters].reverse();
+    const selected = 1;
+    chapters[selected] = `修改后的起点 ${index + 1}`;
+    const edited = await save(suggested, { outline: { title: `合成课 ${index + 1}`, chapters }, selected });
+    await api('ai/general/chapter', consent(suggested, 3), 409);
+    const { version } = await api('ai/general/chapter', consent(edited, 3));
+    const { lessons, published, attempts } = await api(`versions/${version}/study`);
+    assert.equal(lessons.length, 1);
+    assert.equal(lessons[0].title, chapters[selected]);
+    assert.deepEqual(attempts, []);
+    const pack = await api(`versions/${version}/pack`, { published, records: true });
+    const serialized = JSON.stringify(pack);
+    for (const value of [job.custom.needs.experience, job.custom.needs.goal, sampleDiagnosis.questions[0].prompt]) {
+      assert(!serialized.includes(value));
+    }
+    const copy = await api('generations', { from: job.id, revision: (await get(job.id)).revision });
+    assert.deepEqual(copy.custom, edited.custom);
+    assert.deepEqual(copy.outline, edited.outline);
+    assert.equal(copy.selected, selected);
+    await api(`generations/${copy.id}`, { revision: copy.revision }, 200, 'DELETE');
+    generated.push({ ...subject, title: edited.outline.title, chapter: chapters[selected],
+      goal: job.custom.needs.goal, time: job.custom.needs.time, conditions: job.custom.needs.conditions });
+  }
+  assert.deepEqual(calls.map(c => JSON.parse(c.body.messages[1].content)), [
+    subject, subject, ...jobs.flatMap((job, index) => [
+      { ...subject, needs: job.custom.needs, diagnosis: job.custom.results }, generated[index]
+    ])
+  ]);
+  assert(calls.every(c => !c.body.tools && c.endpoint === `${config.endpoint}/chat/completions`));
+  assert.equal((await api('ai')).used, 6);
+});
+
+test('M06：拒绝坏诊断并保留需求；本机可改答，不伪造结果，通用旧任务升级无需诊断', async t => {
+  const { api, calls, latest, file, restart } = await client(t, (endpoint, options) => {
+    if (calls.length > 2) return simulate(endpoint, options);
+    const value = structuredClone(sampleDiagnosis);
+    if (calls.length === 1) value.questions.pop();
+    else Object.assign(value.questions[0], { answer: 9, answerText: undefined });
+    return reply(JSON.stringify(value));
+  });
+  const generic = await api('generations', subject);
+  {
+    using db = new DatabaseSync(file);
+    db.exec('ALTER TABLE generation_job DROP COLUMN custom');
+  }
+  await restart();
+  assert.deepEqual(await latest(), generic);
+  await api('ai/general', { ...config, revision: 2 }, 200, 'PUT');
+  await api('generations', { ...subject, needs: { ...profiles[0].needs, goal: ' ' } }, 400);
+  await api('generations', { ...subject, needs: { ...profiles[0].needs, attachment: 'extra' } }, 400);
+  const job = await api('generations', { ...subject, needs: profiles[0].needs });
+  for (let i = 0; i < 2; i++) {
+    await api('ai/general/diagnosis', consent(await latest(), 3), 502);
+    assert.deepEqual((await latest()).custom, job.custom);
+  }
+  await api('ai/general/diagnosis', consent(await latest(), 3));
+  const ready = await latest();
+  const scored = await api(`generations/${job.id}`, { revision: ready.revision, answers: profiles[0].answers }, 200, 'PUT');
+  const revised = await api(`generations/${job.id}`, { revision: scored.revision, answers: profiles[1].answers }, 200, 'PUT');
+  assert(revised.custom.results.every(item => item.result === '答对'));
+  await api('ai/general/outline', consent(scored, 3), 409);
+  await api('ai/general/diagnosis', consent(generic, 3), 409);
+  await api('ai/general/outline', consent(generic, 3));
+  assert.equal(calls.length, 4);
+  assert.deepEqual(JSON.parse(calls.at(-1).body.messages[1].content), subject);
+  assert.deepEqual(await api('courses'), []);
 });

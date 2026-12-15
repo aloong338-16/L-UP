@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { once } from 'node:events';
 import { createApp } from '../server.mjs';
+import { firstChapters, sampleDiagnosis } from './custom-fixture.mjs';
 
 export const sampleChapter = {
   goal: '判断一个分数表示多少个相等的部分。',
@@ -16,7 +17,8 @@ export const sampleChapter = {
 export async function prepareGeneration(origin) {
   const put = async (route, data) => {
     const response = await fetch(`${origin}/api/ai/${route}`, {
-      method: 'PUT', headers: { Origin: origin, 'Content-Type': 'application/json' }, body: JSON.stringify(data)
+      method: 'PUT', headers: { Origin: origin, 'Content-Type': 'application/json', Connection: 'close' },
+      body: JSON.stringify(data)
     });
     if (!response.ok) throw new Error('无法初始化模拟通用 AI');
   };
@@ -38,6 +40,16 @@ export async function simulate(endpoint, options) {
   if (model === 'timeout') throw new DOMException('Synthetic timeout', 'TimeoutError');
   if (model === 'fault') return Response.json({ error: options.headers.Authorization }, { status: 401 });
   if (model === 'busy') return Response.json({}, { status: 429 });
+  if (messages[0].content.startsWith('生成三道用于选课起点')) {
+    return Response.json({ choices: [{ message: { content: JSON.stringify(sampleDiagnosis) } }], usage: { total_tokens: 90 } });
+  }
+  if (messages[0].content.startsWith('生成定制课程大纲')) {
+    const { diagnosis, topic } = JSON.parse(messages[1].content);
+    const chapters = diagnosis.every(item => item.result === '答对') ?
+      [firstChapters[1], '复核配方用量', '独立完成换算'] : [firstChapters[0], '等值分数练习', '从配方中找分数'];
+    const content = JSON.stringify({ title: `定制 · ${topic}`, chapters });
+    return Response.json({ choices: [{ message: { content } }], usage: { total_tokens: 60 } });
+  }
   if (messages[0].content.startsWith('生成通用课程大纲')) {
     const { topic } = JSON.parse(messages[1].content);
     const chapters = ['认识整体与等份', '分子和分母', '比较同分母分数'];

@@ -4,24 +4,54 @@ import { aiEndpoints } from './ai-endpoints.js';
 
 const jobsUrl = '/api/generations';
 const path = job => `generate/${job?.id ?? ''}`;
+const mode = job => job?.custom ? '定制课程' : '通用课程';
 const state = job => job.version ? '已发布' : job.busy ? '生成中' :
-  job.outline ? '待生成章节' : '待生成大纲';
+  job.outline ? '待生成章节' : job.custom && !job.custom.results ? '待诊断' : '待生成大纲';
+const needs = [
+  ['goal', '学习目标', '例如：能用分数解决配料换算', 300],
+  ['experience', '已有经验', '例如：没学过分数，或已会约分通分', 300],
+  ['time', '可投入时间', '例如：每次 20 分钟', 100],
+  ['conditions', '学习条件', '例如：只有纸笔，或无特殊条件', 300]
+];
+const steps = ['先修概念', '基本理解', '简单应用'];
+const actionFor = job => job.outline ? 'chapter' : job.custom && !job.custom.questions ? 'diagnosis' : 'outline';
+
+function savedStatus(job) {
+  if (!job || job.busy || job.version) return '';
+  if (job.outline) return '大纲已保存';
+  if (job.custom?.questions) return job.custom.answers.some(choice => choice !== null) ? '作答已保存' : '诊断题已保存';
+  return job.custom ? '需求已保存' : '主题已保存';
+}
+
+function needSummary(values, keys) {
+  return `<dl class="need-summary">${needs.filter(([key]) => !keys || keys.includes(key))
+    .map(([key, label]) => `<dt>${label}</dt><dd>${escape(values[key])}</dd>`).join('')}</dl>`;
+}
+
+function resultList(results) {
+  return `<ul class="diagnosis-results">${results.map(({ skill, result }) =>
+    `<li><span>${escape(skill)}</span><strong>${escape(result)}</strong></li>`).join('')}</ul>`;
+}
 
 function confirmGeneration(job, ai, navigate) {
-  const chapter = Boolean(job.outline);
+  const action = actionFor(job);
+  const chapter = action === 'chapter';
   const row = ai.roles.general;
-  const label = chapter ? '生成章节与题目' : '生成大纲';
+  const label = chapter ? '生成章节与题目' : action === 'diagnosis' ? '生成诊断题' : '生成大纲';
+  const details = !job.custom || action === 'diagnosis' ? '' : chapter ?
+    needSummary(job.custom.needs, ['goal', 'time', 'conditions']) :
+    `${needSummary(job.custom.needs)}<h3>本次诊断摘要</h3>${resultList(job.custom.results)}`;
   modal(`通用 AI · ${label}`, `
     <strong>${escape(row.provider)} · ${escape(row.model)}</strong>
     <small class="recipient">${escape(aiEndpoints(row.endpoint).chat)}</small>
     <p>主题：${escape(job.topic)} · ${job.depth}</p>
     ${chapter ? `<p>课程名：${escape(job.outline.title)}</p>
       <p>仅生成：${escape(job.outline.chapters[job.selected])}</p>` : ''}
+    ${details}
     <p class="ai-tip">${ai.simulated ? '仅本机模拟，不向外发送。' : '使用通用 AI 密钥认证，可能产生费用。'}
-    发送模型名、以上内容和固定的${label}指令，不发送学习记录，不启用检索。
+    发送模型名、以上内容和固定的${label}指令，不发送作答选项或学习记录，不启用检索。
     本次计 1 次，今日剩余 ${ai.daily - ai.used} 次。${chapter ? '校验通过后发布为独立新版本。' : ''}</p>`,
   '确认发送', async form => {
-    const action = chapter ? 'chapter' : 'outline';
     let notice = '';
     try {
       await request(`/api/ai/general/${action}`, {
@@ -49,6 +79,7 @@ function outlineEditor(form, job) {
       const label = `第 ${i + 1} 章`;
       item.querySelector('span').textContent = label;
       item.querySelector('[name=chapter]').setAttribute('aria-label', label);
+      if (job.custom) item.querySelector('[name=selected]').setAttribute('aria-label', `从${label}开始`);
       item.querySelector('.route-tools').innerHTML =
         control('up', 'arrow-up', '上移', !i) + control('down', 'arrow-down', '下移', i === n - 1) +
         control('remove', 'x', '删除章节', n === 1);
@@ -57,7 +88,7 @@ function outlineEditor(form, job) {
   }
   function append(value, selected) {
     const item = document.createElement('li');
-    item.innerHTML = `<label><input type="radio" name="selected" ${selected ? 'checked' : ''}><span></span></label>
+    item.innerHTML = `<label title="${job.custom ? '设为学习起点' : '选择生成章节'}"><input type="radio" name="selected" ${selected ? 'checked' : ''}><span></span></label>
       <input name="chapter" required maxlength="100"><div class="route-tools"></div>`;
     item.querySelector('[name=chapter]').value = value;
     list.append(item);
@@ -89,56 +120,110 @@ function outlineEditor(form, job) {
   });
 }
 
-function taskFields(job, reason) {
-  const heading = job ? `<h2>${escape(job.topic)} · ${job.depth}</h2>` : '<h2>新建通用课程</h2>';
+function needFields(values = {}) {
+  return `<section class="needs"><h3>学习需求</h3>${needs.map(([key, label, hint, limit]) =>
+    `<label>${label}<textarea name="${key}" required rows="2" maxlength="${limit}" placeholder="${hint}">${escape(values[key] ?? '')}</textarea></label>`
+  ).join('')}</section>`;
+}
+
+function diagnosisFields({ questions, answers }) {
+  return questions.map(({ prompt, options }, i) => `<fieldset class="diagnosis-question">
+    <legend><small>${i + 1} / 3 · ${steps[i]}</small>${escape(prompt)}</legend>
+    ${[...options, '不确定'].map((value, index) => {
+      const choice = index === options.length ? -1 : index;
+      return `<label><input type="radio" name="diagnosis-${i}" value="${choice}"
+        ${answers[i] === choice ? 'checked' : ''}>${escape(value)}</label>`;
+    }).join('')}
+  </fieldset>`).join('');
+}
+
+function resultPanel(custom) {
+  const review = custom.results.filter(item => item.result !== '答对').length;
+  return `<section class="diagnosis-summary" data-result>
+    <h3>本次起点评估</h3>
+    <p>${review ? `有 ${review} 项待复核或不确定，建议优先补齐相关基础。` : '本次三项均答对，可以从目标应用开始。'} 结果仅作本次选课参考。</p>
+    ${resultList(custom.results)}
+  </section>`;
+}
+
+function taskFields(job, reason, customNew) {
+  const heading = job ? `<h2>${escape(job.topic)} · ${job.depth}</h2>` :
+    `<h2>新建${customNew ? '定制' : '通用'}课程</h2>`;
   if (job?.busy) return `${heading}<p>生成中，请稍后刷新。若服务中断，提交后最多等待 90 秒再核对。</p>
     <button class="secondary" data-go="${path(job)}" type="button">${icon('refresh-cw')}刷新任务</button>`;
+  const custom = job?.custom;
+  const summary = custom?.questions ? `<details class="custom-review">
+    <summary>已保存的学习需求${custom.results && job.outline ? '与诊断' : ''}</summary>
+    ${needSummary(custom.needs)}${custom.results && job.outline ? resultPanel(custom) : ''}
+  </details>` : '';
   if (job?.version) return `${heading}
     <div class="notice">${icon('circle-check')}已发布到课程库</div>
+    ${summary}
     <h3>${escape(job.outline.title)}</h3><small>版本 ${job.version}</small>
     <ol class="published">${job.outline.chapters.map((name, i) => `<li>${escape(name)}
       ${i === job.selected ? '<strong>已生成</strong>' : '<small>仅大纲</small>'}</li>`).join('')}</ol>
     <div class="ai-actions">
       <button type="button" class="primary" data-course="${job.version}">${icon('book-open')}打开课程</button>
-      <button class="secondary" type="submit">${icon('copy-plus')}复制大纲建新版</button>
+      <button class="secondary" type="submit">${icon('copy-plus')}${custom ? '复制定制任务建新版' : '复制大纲建新版'}</button>
     </div>`;
+  const diagnostic = custom?.questions && !job.outline;
   const fields = !job ? `<div class="pair">
     <label>主题<input name="topic" placeholder="例如：分数入门" required maxlength="100"></label>
     <label>期望深度<select name="depth"><option>入门</option><option>进阶</option><option>深入</option></select></label>
-    </div>` : !job.outline ? '' : `
+    </div>${customNew ? needFields() : ''}` : diagnostic ? `
+    ${summary}
+    ${custom.results ? resultPanel(custom) : ''}
+    <details class="diagnosis-form" ${custom.results ? '' : 'open'}>
+      <summary>${custom.results ? '查看或修改作答' : '诊断题 · 3 道单选'}</summary>
+      ${diagnosisFields(custom)}
+      <button class="secondary" type="submit" value="save">${icon('save')}保存作答</button>
+    </details>` : !job.outline ? (custom ? needFields(custom.needs) : '') : `
+    ${summary}
     <label>课程名称<input name="title" required maxlength="100" value="${escape(job.outline.title)}"></label>
-    <div class="heading"><h3>课程大纲 · 选择一章生成</h3>
-      <button data-add type="button">${icon('plus')}添加章节</button></div><ol class="outline"></ol>`;
+    <div class="heading"><h3>${custom ? '学习顺序与起点' : '课程大纲 · 选择一章生成'}</h3>
+      <button data-add type="button">${icon('plus')}添加章节</button></div><ol class="outline"></ol>
+    ${custom ? '<small class="start-point"></small>' : ''}`;
+  const canOffer = !diagnostic || custom.results;
+  const label = job?.outline ? (custom ? '生成起点章节与题目' : '生成本章与题目') :
+    diagnostic ? '生成定制大纲' : customNew || custom ? '生成诊断题' : '生成大纲';
+  const saveLabel = job?.outline ? '大纲' : customNew || custom ? '需求' : '主题';
   return `${heading}${fields}
-    ${reason ? `<p class="ai-tip">${reason}。<button type="button" data-go="ai/">前往 AI 设置 ${icon('arrow-right')}</button></p>` : ''}
+    ${canOffer && reason ? `<p class="ai-tip">${reason}。<button type="button" data-go="ai/">前往 AI 设置 ${icon('arrow-right')}</button></p>` : ''}
     <div class="ai-actions">
-      <button class="primary" type="submit" value="generate" ${reason ? 'disabled' : ''}>
-        ${icon('sparkles')}${job?.outline ? '生成本章与题目' : '生成大纲'}</button>
-      ${!job || job.outline ? `<button class="secondary" type="submit" value="save">${icon('save')}保存${job ? '大纲' : '主题'}</button>` : ''}
+      ${canOffer ? `<button class="primary" type="submit" value="generate" ${reason ? 'disabled' : ''}>
+        ${icon('sparkles')}${label}</button>` : ''}
+      ${!job || job.outline || (custom && !custom.questions) ?
+        `<button class="secondary" type="submit" value="save">${icon('save')}保存${saveLabel}</button>` : ''}
       ${job ? `<button type="button" data-discard title="删除任务" aria-label="删除任务">${icon('trash-2')}</button>` : ''}
     </div>`;
 }
 
 export function renderGeneration(page, jobs, id, ai, navigate, notice = '') {
   document.title = 'L-UP · AI 建课';
+  const customNew = id === 'custom';
   const job = jobs.find(item => item.id === id);
   const message = typeof notice === 'string' ? notice : notice.revision === job?.revision && notice.message;
-  const problem = message || job?.error || (id && !job ? '任务已删除，请重新选择。' : '');
+  const problem = message || job?.error || (id && !job && !customNew ? '任务已删除，请重新选择。' : '');
   page.innerHTML = `<div id="generation">
     <div class="heading"><h1>AI 建课</h1>
       <small>${ai.simulated ? '本机模拟' : '通用 AI'} · 今日已用 ${ai.used} / ${ai.daily} 次</small></div>
     <div class="route-layout">
-      <div class="route-list">
-        <button data-go="generate/" aria-pressed="${!job}">${icon('plus')}新建任务</button>
-        ${jobs.map(item => `<button data-go="${path(item)}" aria-pressed="${item === job}">
-          <strong>${escape(item.outline?.title ?? item.topic)}</strong>
-          <small>${item.depth} · ${state(item)}${item.version ? ` · ${item.version.slice(0, 8)}` : ''}</small>
-        </button>`).join('')}
+      <div class="generation-sidebar">
+        <div class="route-list generation-modes">
+          <button data-go="generate/" aria-pressed="${!job && !customNew}">${icon('book-open')}新建通用课程</button>
+          <button data-go="generate/custom" aria-pressed="${customNew}">${icon('list-checks')}新建定制课程</button>
+        </div>
+        ${jobs.length ? `<div class="route-list generation-tasks" aria-label="已保存的任务" role="group">
+          ${jobs.map(item => `<button data-go="${path(item)}" aria-pressed="${item === job}">
+            <strong>${escape(item.outline?.title ?? item.topic)}</strong>
+            <small>${mode(item)} · ${item.depth} · ${state(item)}${item.version ? ` · ${item.version.slice(0, 8)}` : ''}</small>
+          </button>`).join('')}
+        </div>` : ''}
       </div>
       <form class="editor" autocomplete="off">
         <p role="alert" ${problem ? '' : 'hidden'}>${escape(problem)}</p>
-        ${taskFields(job, blocked(ai, 'general'))}
-        <small role="status">${job && !job.busy && !job.version ? (job.outline ? '大纲已保存' : '主题已保存') : ''}</small>
+        ${taskFields(job, blocked(ai, 'general'), customNew)}
+        <small role="status">${savedStatus(job)}</small>
       </form>
     </div>
   </div>`;
@@ -146,9 +231,25 @@ export function renderGeneration(page, jobs, id, ai, navigate, notice = '') {
   const form = root.querySelector('form');
   const error = form.querySelector('[role=alert]');
   const readOutline = form.querySelector('.outline') && outlineEditor(form, job);
+  const start = form.querySelector('.start-point');
+  function showStart() {
+    if (!start) return;
+    const { outline, selected } = readOutline();
+    start.textContent = `学习起点：第 ${selected + 1} 章${outline.chapters[selected] ? ` · ${outline.chapters[selected]}` : ''}`;
+  }
+  showStart();
+  const readNeeds = () => Object.fromEntries(needs.map(([key]) => [key, form.elements[key].value]));
+  const diagnostic = form.querySelector('.diagnosis-form');
   form.oninput = () => {
     root.dataset.dirty = '';
     form.querySelector('[role=status]').textContent = '修改未保存';
+    showStart();
+    if (diagnostic) {
+      const generate = form.querySelector('[value=generate]');
+      if (generate) generate.disabled = true;
+      const result = form.querySelector('[data-result]');
+      if (result) result.hidden = true;
+    }
   };
   async function update(run, generate = false) {
     if (form.inert) return;
@@ -175,15 +276,21 @@ export function renderGeneration(page, jobs, id, ai, navigate, notice = '') {
     event.preventDefault();
     if (job?.busy) return;
     update(() => {
-      if (!job) return request(jobsUrl, { topic: form.elements.topic.value, depth: form.elements.depth.value }, 'POST');
+      if (!job) return request(jobsUrl, { topic: form.elements.topic.value, depth: form.elements.depth.value,
+        ...(customNew ? { needs: readNeeds() } : {}) }, 'POST');
       if (job.version) return request(jobsUrl, { from: id, revision: job.revision }, 'POST');
       if (!root.hasAttribute('data-dirty')) return job;
-      return request(`${jobsUrl}/${id}`, { revision: job.revision, ...readOutline() });
+      const change = readOutline ? readOutline() : diagnostic ?
+        { answers: steps.map((_, i) => {
+          const choice = form.elements[`diagnosis-${i}`].value;
+          return choice === '' ? null : Number(choice);
+        }) } : { needs: readNeeds() };
+      return request(`${jobsUrl}/${id}`, { revision: job.revision, ...change });
     }, event.submitter?.value === 'generate');
   };
   const discard = form.querySelector('[data-discard]');
   if (discard) discard.onclick = () => {
-    if (!window.confirm('永久删除这个未发布的任务和大纲？已发布课程和学习记录不受影响。')) return;
+    if (!window.confirm('永久删除这个未发布的任务及其内容？已发布课程和学习记录不受影响。')) return;
     update(async () => {
       await request(`${jobsUrl}/${id}`, { revision: job.revision }, 'DELETE');
     });
