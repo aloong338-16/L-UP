@@ -414,6 +414,22 @@ footer button { padding: 8px 10px; border-radius: 6px; font-size: 14px; }
 .editor .diagnosis-question input { flex: none; width: 16px; height: 16px; cursor: pointer; }
 .diagnosis-form > button { margin-top: 8px; }
 .start-point { display: block; color: var(--green); margin-top: 12px; }
+.pdf-picker, .pdf-sources { border-top: 1px solid var(--line); padding-top: 16px; overflow-wrap: anywhere; }
+.pdf-picker h3, .pdf-sources h3 { font-size: 16px; margin: 10px 0 6px; }
+.pdf-sources h3 { display: flex; align-items: center; gap: 7px; }
+.pdf-picker [data-pdf-status], .pdf-picker [data-pdf-keep] { margin: 12px 0; }
+.pdf-picker [data-pdf-keep][hidden] { display: none; }
+.pdf-pages { list-style: none; padding: 0; margin: 8px 0; }
+.pdf-pages li { display: grid; grid-template-columns: minmax(90px, auto) minmax(0, 1fr);
+  gap: 10px; padding: 9px 0; border-top: 1px solid var(--line); align-items: baseline; }
+.editor .pdf-pages label { display: flex; align-items: center; gap: 7px; cursor: pointer; margin: 0; }
+.pdf-excerpts { margin: 8px 0; }
+.pdf-excerpts details { border-top: 1px solid var(--line); padding: 8px 0 0; }
+.pdf-excerpts summary { color: var(--green); cursor: pointer; font-size: 14px; }
+.pdf-excerpts pre, .pdf-pages pre { padding: 10px 12px; margin: 6px 0; font-size: 14px; }
+.pdf-sources dl { display: grid; grid-template-columns: auto 1fr; gap: 4px 16px; margin: 12px 0; font-size: 14px; }
+.pdf-sources dd { margin: 0; }
+#ai-dialog .pdf-excerpts details { margin-bottom: 8px; }
 @media (max-width: 960px) {
   .courses { grid-template-columns: minmax(0, 1fr); }
   .reader { grid-template-columns: 194px minmax(0, 1fr); gap: 20px; }
@@ -472,6 +488,7 @@ footer button { padding: 8px 10px; border-radius: 6px; font-size: 14px; }
   .route-list button { flex: none; max-width: 80%; padding: 8px 12px; }
   #generation .generation-modes { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
   #generation .generation-modes button { max-width: none; gap: 6px; }
+  #generation [data-go="generate/pdf"] { grid-column: 1 / -1; }
   .route-steps li { gap: 10px; padding: 14px 0; }
   .route-steps strong { font-size: 15px; }
   .route-steps button { padding: 0 8px; gap: 4px; }

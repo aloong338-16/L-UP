@@ -19,10 +19,21 @@ const files = new Map([
   ['/routes.js', ['public/routes.js', 'text/javascript']],
   ['/ai.js', ['public/ai.js', 'text/javascript']],
   ['/generation.js', ['public/generation.js', 'text/javascript']],
+  ['/pdf-course.js', ['public/pdf-course.js', 'text/javascript']],
+  ['/pdf-extract.js', ['public/pdf-extract.js', 'text/javascript']],
+  ['/pdf-scope.js', ['public/pdf-scope.js', 'text/javascript']],
+  ['/pdfjs/pdf.mjs', ['node_modules/pdfjs-dist/build/pdf.mjs', 'text/javascript']],
+  ['/pdfjs/pdf.worker.mjs', ['node_modules/pdfjs-dist/build/pdf.worker.mjs', 'text/javascript']],
   ['/ai-endpoints.js', ['public/ai-endpoints.js', 'text/javascript']],
   ['/style.css', ['public/style.css', 'text/css']],
   ['/lucide.js', ['node_modules/lucide/dist/umd/lucide.min.js', 'text/javascript']],
 ]);
+
+function pdfAsset(url) {
+  const resource = /^\/pdfjs\/(?:cmaps\/[\w-]+\.bcmap|standard_fonts\/[\w-]+\.(?:pfb|ttf))$/.exec(url);
+  const path = resource && `node_modules/pdfjs-dist/${url.slice('/pdfjs/'.length)}`;
+  return path && existsSync(join(root, path)) && [path, 'application/octet-stream'];
+}
 
 // Resolve existing ancestors too, so a junction cannot redirect a new library into the repo.
 function canonical(path) {
@@ -103,9 +114,10 @@ export function createApp({ testDir, testing = false, mock } = {}) {
       if (req.headers.host !== host || (req.method !== 'GET' && req.headers.origin !== `http://${host}`)) {
         throw new Problem(403, '只接受本机同源请求');
       }
-      if (req.method === 'GET' && files.has(req.url)) {
-        const [path, type] = files.get(req.url);
-        res.setHeader('Content-Type', `${type}; charset=utf-8`);
+      const asset = req.method === 'GET' && (files.get(req.url) ?? pdfAsset(req.url));
+      if (asset) {
+        const [path, type] = asset;
+        res.setHeader('Content-Type', type.startsWith('text/') ? `${type}; charset=utf-8` : type);
         if (req.url === '/' && testing) {
           const html = readFileSync(join(root, path), 'utf8');
           return res.end(html.replace('<html ', '<html data-preview '));
@@ -114,10 +126,10 @@ export function createApp({ testDir, testing = false, mock } = {}) {
       }
       const jobs = /^\/api\/generations(?:\/([a-f0-9-]{36}))?$/.exec(req.url);
       if (jobs) {
-        const body = req.method === 'GET' ? undefined : await readJSON(req);
+        const body = req.method === 'GET' ? undefined : await readJSON(req, 64 * 1024);
         return json(200, generations(library(false), req.method, jobs[1], body));
       }
-      const aiPath = /^\/api\/ai(?:\/(general|search|policy)(?:\/(test|explain|models|diagnosis|outline|chapter))?)?$/.exec(req.url);
+      const aiPath = /^\/api\/ai(?:\/(general|search|policy)(?:\/(test|explain|models|diagnosis|outline|chapter|pdf-chapter))?)?$/.exec(req.url);
       if (aiPath) {
         const body = req.method === 'GET' ? undefined : await readJSON(req);
         ai ??= createAI(library(false), { testing: testDir !== undefined, mock });

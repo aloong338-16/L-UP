@@ -198,7 +198,7 @@ export function createAI(db, { testing, mock, vault = createVault(!testing && pr
   async function invoke(role, action, body) {
     const explain = action === 'explain';
     const listing = action === 'models';
-    const generating = ['diagnosis', 'outline', 'chapter'].includes(action);
+    const generating = ['diagnosis', 'outline', 'chapter', 'pdf-chapter'].includes(action);
     fields(body, '调用', ['revision', 'confirm', 'id', ...(generating ? ['job', 'jobRevision'] : explain ? ['input'] : ['draft'])]);
     if (body.confirm !== true || typeof body.id !== 'string' || !/^[a-f0-9-]{36}$/.test(body.id)) {
       throw new Problem(400, '请确认本次发送');
@@ -239,7 +239,8 @@ export function createAI(db, { testing, mock, vault = createVault(!testing && pr
       }) : await send(aiEndpoints(row.endpoint).chat, {
         method: 'POST', signal, redirect: 'manual',
         headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ model: row.model, messages, max_tokens: generating ? (action === 'chapter' ? 5000 : 1200) : explain ? 800 : 16 })
+        body: JSON.stringify({ model: row.model, messages,
+          max_tokens: generating ? (action.endsWith('chapter') ? 5000 : 1200) : explain ? 800 : 16 })
       });
       outcome = await readReply(response, key, listing, generating);
       if (generating) result = parseGeneration(generation.job, outcome.reply, key);

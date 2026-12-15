@@ -62,6 +62,7 @@ export function openPackExport(course, trigger) {
       <label><input type="radio" name="scope" value="records">携带本版学习记录</label>
     </fieldset>
     <small>两种包均含正文、示例、题目、标准答案、解析和考核规则，不含其他版本、路线、AI 配置或对话。</small>
+    ${course.pdf ? '<small>PDF 课的引用页号随包导出；不含原 PDF、文件名或摘录快照。生成内容可能转述或复现资料，文件未加密，分享前请核对。</small>' : ''}
     <p class="pack-warning" hidden>包含个人数据：阅读位置、已读与阅读完成状态、草稿、提交历史和考核通过记录。文件未加密，请谨慎分享。</p>
   `, '下载离线包', 'download');
   cancel.focus();

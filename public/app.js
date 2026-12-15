@@ -4,6 +4,7 @@ import { renderRoutes } from './routes.js';
 import { renderAI, explainLesson } from './ai.js';
 import { renderGeneration } from './generation.js';
 import { openPackExport, openPackImport } from './transfer.js';
+import { renderPdfSources } from './pdf-course.js';
 
 const bar = document.querySelector('#bar');
 const page = document.querySelector('#page');
@@ -298,6 +299,7 @@ function renderStudy() {
         </fieldset>
         ${exercise.graded ? grading(exercise, choice, history) : '<small>本题未设标准答案，仅保存草稿</small>'}
       </section>` : ''}
+      ${renderPdfSources(current.pdfRefs, session.pdfSource)}
       ${stageStatus(stage)}
       <footer><button data-index="${index - 1}" ${index ? '' : 'disabled'}>${icon('chevron-left')}上一节</button>
         <button id="read" aria-pressed="${read.includes(current.id)}">${icon('circle-check')}${read.includes(current.id) ? '已读' : '标记已读'}</button>
@@ -492,8 +494,12 @@ async function navigate(target, nextDemo = demo, notice = '', makeup = false) {
     if (session && !(await flush(session))) return;
     // A slash keeps the route namespace separate from valid course IDs such as "routes".
     const path = !nextDemo && /^routes\/(?:([a-f0-9-]{36})(?:\/([\w-]+))?)?$/.exec(target);
-    const generation = !nextDemo && /^generate\/(custom|[a-f0-9-]{36})?$/.exec(target);
+    const generation = !nextDemo && /^generate\/(custom|pdf|[a-f0-9-]{36})?$/.exec(target);
     const jobs = generation && await request('/api/generations');
+    if (generation?.[1]) {
+      const index = jobs.findIndex(item => item.id === generation[1] && item.pdf);
+      if (index !== -1) jobs[index] = await request(`/api/generations/${generation[1]}`);
+    }
     const ai = generation || (!nextDemo && target === 'ai/') ? await request('/api/ai') : null;
     const catalog = path && !path[2] ? await request('/api/routes') : null;
     const nextCourses = catalog?.courses ?? await request(`${base(nextDemo)}/courses`);

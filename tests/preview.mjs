@@ -16,7 +16,7 @@ if (transfer) {
     throw error;
   }
 }
-if (process.argv.includes('--generate') || process.argv.includes('--custom')) {
+if (process.argv.some(arg => ['--generate', '--custom', '--pdf'].includes(arg))) {
   try {
     await prepareGeneration(app.origin);
   } catch (error) {

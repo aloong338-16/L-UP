@@ -2,6 +2,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { readFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { trackRecordChange } from './learning-sync.mjs';
+import { pdfLimits, pdfPage, pdfSections } from './public/pdf-scope.js';
 
 export class Problem extends Error {
   constructor(status, message, current) {
@@ -64,7 +65,7 @@ export function validateCourse(item, path, versions) {
   const questions = new Set();
   for (const [i, lesson] of lessons.entries()) {
     const at = `${path} 第 ${i + 1} 节`;
-    fields(lesson, at, ['id', 'title', 'text', 'example', 'note', 'exercise', 'newStage']);
+    fields(lesson, at, ['id', 'title', 'text', 'example', 'note', 'exercise', 'newStage', 'pdfRefs']);
     if (lesson.newStage !== undefined && (typeof lesson.newStage !== 'boolean' || (!i && lesson.newStage))) {
       invalid(`${at}.newStage`, '需要布尔值，第一节不能另起阶段');
     }
@@ -77,6 +78,16 @@ export function validateCourse(item, path, versions) {
       text(lesson.note, `${at}.note`, 3000);
     }
     const q = lesson.exercise;
+    if (lesson.pdfRefs !== undefined) {
+      fields(lesson.pdfRefs, `${at} PDF 引用`, Object.keys(pdfSections));
+      const refs = Object.keys(pdfSections).map(key => lesson.pdfRefs[key]);
+      if (!lesson.example || !lesson.note || q?.answer === undefined || !q.explanation ||
+          refs.some(pages => !Array.isArray(pages) || !pages.length || pages.length > pdfLimits.selected ||
+            pages.some((page, i) => !pdfPage(page) || (i && page <= pages[i - 1]))) ||
+          new Set(refs.flat()).size > pdfLimits.selected) {
+        invalid(at, 'PDF 引用必须为各部分提供有效页号');
+      }
+    }
     if (q === undefined) continue;
     fields(q, `${at} 单选题`, ['id', 'prompt', 'options', 'answer', 'explanation']);
     identifier(q.id, `${at}.exercise.id`, questions);
@@ -187,6 +198,9 @@ export function openLibrary(file, demo) {
       if (!db.prepare("SELECT 1 FROM pragma_table_info('generation_job') WHERE name='custom'").get()) {
         db.exec('ALTER TABLE generation_job ADD COLUMN custom TEXT');
       }
+      if (!db.prepare("SELECT 1 FROM pragma_table_info('generation_job') WHERE name='pdf'").get()) {
+        db.exec('ALTER TABLE generation_job ADD COLUMN pdf TEXT');
+      }
       if (!db.prepare('SELECT 1 FROM record_replica WHERE id=1').get()) {
         db.prepare('INSERT INTO record_replica VALUES (1, ?)').run(randomUUID());
       }
@@ -229,6 +243,7 @@ export function listCourses(db, courseId = null) {
     return { ...course, total: items.length, stages: stages.length, progress: JSON.parse(value),
       passed: stages.filter(s => passed.has(s.number)).length,
       pendingStage: stages.find(s => !passed.has(s.number))?.number ?? null,
+      ...(items.some(item => item.pdfRefs) && { pdf: true }),
       routes: JSON.parse(referencesJson) };
   });
 }
@@ -398,7 +413,11 @@ export function study(db, version) {
   const progress = readState(db, version, 'progress');
   const drafts = Object.fromEntries(visible.filter(item => item.exercise).map(({ exercise }) =>
     [exercise.id, readState(db, version, `drafts/${exercise.id}`)]));
-  return { lessons: visible, published, progress, drafts, stages, attempts };
+  const cited = new Set(visible.flatMap(item => Object.values(item.pdfRefs ?? {}).flat()));
+  const raw = cited.size && db.prepare('SELECT pdf FROM generation_job WHERE version=?').get(version)?.pdf;
+  const pdfSource = raw && JSON.parse(raw);
+  return { lessons: visible, published, progress, drafts, stages, attempts,
+    ...(pdfSource && { pdfSource: { name: pdfSource.name, pages: pdfSource.pages.filter(item => cited.has(item.page)) } }) };
 }
 
 function checkUnlocked(db, version, lessons, ids) {
