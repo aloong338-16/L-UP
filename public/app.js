@@ -5,6 +5,7 @@ import { renderAI, explainLesson } from './ai.js';
 import { renderGeneration } from './generation.js';
 import { openPackExport, openPackImport } from './transfer.js';
 import { renderPdfSources } from './pdf-course.js';
+import { renderWeb } from './web.js';
 
 const bar = document.querySelector('#bar');
 const page = document.querySelector('#page');
@@ -35,7 +36,7 @@ function renderHeader() {
       <button data-go="home" class="${view === 'home' ? 'active' : ''}">${icon('house')}学习首页</button>
       <button data-go="library" class="${view === 'library' || view === 'generate' || (session && !routeId) ? 'active' : ''}">${icon('library-big')}课程库</button>
       ${demo ? '' : `<button data-go="routes/${routeId ?? ''}" class="${view === 'routes' || routeId ? 'active' : ''}">${icon('route')}学习路线</button>`}
-      ${demo ? '' : `<button data-go="ai/" class="${view === 'ai' ? 'active' : ''}">${icon('settings-2')}AI 设置</button>`}
+      ${demo ? '' : `<button data-go="ai/" class="${view === 'ai' || view === 'web-settings' ? 'active' : ''}">${icon('settings-2')}AI 设置</button>`}
     </nav>
     <div class="tools">
       <span class="mode">${demo || preview ? icon('flask-conical') : '<b></b>'}${mode}</span>
@@ -46,6 +47,7 @@ function renderHeader() {
 
 function publishActions() {
   return `<div class="publish-actions">
+    <button class="secondary" data-go="web/">${icon('globe')}联网取材</button>
     <button class="secondary" data-go="generate/">${icon('sparkles')}AI 建课</button>
     <button class="secondary" data-publish="import">${icon('file-up')}导入 JSON</button>
     <button class="secondary" data-pack-import>${icon('package-open')}导入离线包</button>
@@ -501,6 +503,7 @@ async function navigate(target, nextDemo = demo, notice = '', makeup = false) {
       if (index !== -1) jobs[index] = await request(`/api/generations/${generation[1]}`);
     }
     const ai = generation || (!nextDemo && target === 'ai/') ? await request('/api/ai') : null;
+    const web = !nextDemo && ['web/', 'web/settings'].includes(target) ? await request('/api/web') : null;
     const catalog = path && !path[2] ? await request('/api/routes') : null;
     const nextCourses = catalog?.courses ?? await request(`${base(nextDemo)}/courses`);
     const course = nextCourses.find(c => c.id === (path ? path[2] : target));
@@ -510,7 +513,8 @@ async function navigate(target, nextDemo = demo, notice = '', makeup = false) {
     demo = nextDemo;
     courses = nextCourses;
     routeId = catalog ? (catalog.routes.find(r => r.id === path[1]) ?? catalog.routes[0])?.id : path?.[1];
-    view = course ? 'study' : catalog ? 'routes' : generation ? 'generate' : ai ? 'ai' : target === 'library' ? 'library' : 'home';
+    view = course ? 'study' : catalog ? 'routes' : generation ? 'generate' : ai ? 'ai' :
+      web ? (target === 'web/settings' ? 'web-settings' : 'web') : target === 'library' ? 'library' : 'home';
     session = course ? newSession(course.id, data) : null;
     retry = null;
     alertBox.hidden = true;
@@ -525,6 +529,7 @@ async function navigate(target, nextDemo = demo, notice = '', makeup = false) {
     } else if (catalog) renderRoutes(page, catalog, routeId, notice, navigate);
     else if (generation) renderGeneration(page, jobs, generation[1], ai, navigate, notice);
     else if (ai) renderAI(page, ai);
+    else if (web) renderWeb(page, web, view === 'web-settings', notice);
     else renderLibrary(notice);
     lucide.createIcons();
     scrollTo(0, session?.progress.value.offset ?? 0);
@@ -538,7 +543,7 @@ async function navigate(target, nextDemo = demo, notice = '', makeup = false) {
     // A shorter layout can clamp the restored offset. Opening it is not a new edit.
     if (session) session.restoredOffset = Math.round(scrollY);
     if (makeup) page.querySelector('[data-point=exercise]')?.scrollIntoView({ block: 'center' });
-    const hash = catalog ? `routes/${routeId ?? ''}` : path || ai ? target : `${demo ? 'demo/' : ''}${course?.id ?? view}`;
+    const hash = catalog ? `routes/${routeId ?? ''}` : path || ai || web ? target : `${demo ? 'demo/' : ''}${course?.id ?? view}`;
     history.replaceState(null, '', `#${hash}`);
     if (generation) return { jobs, ai };
   } catch (error) {

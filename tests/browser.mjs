@@ -8,6 +8,7 @@ import { checkGeneration } from './generation.browser.mjs';
 import { checkCustom } from './custom.browser.mjs';
 import { checkTransfer } from './transfer.browser.mjs';
 import { checkPdf } from './pdf.browser.mjs';
+import { checkWeb } from './web.browser.mjs';
 
 const app = await setup();
 let browser;
@@ -29,7 +30,7 @@ try {
   const capture = async name => {
     assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
     if (process.env.LUP_SCREENSHOTS) {
-      await page.screenshot({ path: `tmp/${['m03a', 'm03b', 'm04', 'm05', 'm05b', 'm06', 'm07'].includes(process.env.LUP_SCREENSHOTS) ? `${process.env.LUP_SCREENSHOTS}/` : ''}${name}.png`, animations: 'disabled' });
+      await page.screenshot({ path: `tmp/${['m03a', 'm03b', 'm04', 'm05', 'm05b', 'm06', 'm07', 'm08a'].includes(process.env.LUP_SCREENSHOTS) ? `${process.env.LUP_SCREENSHOTS}/` : ''}${name}.png`, animations: 'disabled' });
     }
   };
   const answer = n => `input[value="${n}"]`;
@@ -574,6 +575,8 @@ try {
   await checkTransfer(page, capture);
   assert.deepEqual(errors, []);
   await checkPdf(page, capture);
+  assert.deepEqual(errors, []);
+  await checkWeb(context, page, capture);
   assert.deepEqual(errors, []);
 } finally {
   await browser?.close();

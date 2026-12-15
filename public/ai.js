@@ -6,6 +6,7 @@ const dialog = document.querySelector('#ai-dialog');
 const storage = row => row.persist ? 'Windows 用户加密' : '进程暂存';
 export const blocked = (data, role) => !data.roles[role]?.ready ?
   `请先配置${names[role]}${data.roles[role] ? '的密钥' : ''}` :
+  !data.external ? '已关闭所有外部调用' :
   !data.enabled ? '已关闭 AI 调用' : data.used >= data.daily ? '今日调用已达上限' : '';
 
 export function modal(title, content, action, run) {
@@ -111,8 +112,9 @@ function editRole(data, role, done, refresh) {
     status.classList.toggle('warning', failed);
   }
   function updateBudget(current) {
-    load.disabled = test.disabled = !current.enabled || current.used >= current.daily || current.revision !== data.revision;
+    load.disabled = test.disabled = !current.external || !current.enabled || current.used >= current.daily || current.revision !== data.revision;
     budget.textContent = current.revision !== data.revision ? '配置已变更，请重新打开' :
+      !current.external ? '已关闭所有外部调用' :
       !current.enabled ? '请先在「调用与限额」允许调用' :
       current.used >= current.daily ? '今日调用已达上限' : `各计 1 次，今日剩余 ${current.daily - current.used} 次`;
   }
@@ -273,16 +275,17 @@ function history(events) {
 export function renderAI(page, data, notice = '') {
   document.title = 'L-UP · AI 设置';
   const missing = !data.roles.general?.ready;
-  const state = missing ? '请补充通用 AI 配置' : blocked(data, 'general') || '通用 AI 已就绪';
+  const state = !data.external ? '已关闭所有外部调用' :
+    missing ? '请补充通用 AI 配置' : blocked(data, 'general') || '通用 AI 已就绪';
   page.innerHTML = `<div id="ai">
     <div class="heading"><h1>AI 设置</h1>
-      <small>${data.simulated ? '本机模拟 · 请勿填写真实密钥' : '省费模式 · 仅按次确认调用'}</small></div>
+      <button class="secondary" data-go="web/settings">${icon('globe')}联网取材设置</button></div>
     <div class="notice" role="status">${icon('shield-check')}${notice ? `${escape(notice)}。` : ''}${state}，本地学习不受影响。</div>
     <div class="ai-layout">
       <div><h2>模型服务</h2>${roleSection(data, 'general')}${roleSection(data, 'search')}</div>
       <section class="quota">
         <div class="heading"><h2>调用与限额</h2><button class="route-tools" data-op="policy">${icon('sliders-horizontal')}调整</button></div>
-        <div class="heading"><strong>${data.enabled ? '已允许调用' : '已关闭调用'}</strong><small>今日已用</small></div>
+        <div class="heading"><strong>${!data.external ? '总许可已关闭' : data.enabled ? '已允许调用' : '已关闭调用'}</strong><small>今日已用</small></div>
         <div class="meter"><span>两角色共享</span><b>${data.used} <small>/ ${data.daily} 次</small></b></div>
         <progress aria-label="今日调用" max="${data.daily || 1}" value="${data.used}"></progress>
         <small>本机零点重置。拉取模型、测试连接、讲解、生成大纲或章节各计 1 次，失败或超时也计次。这是本地请求上限，不是服务商余额。</small>

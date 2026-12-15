@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, readFileSync, realpathSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path';
 import { createAI } from './ai.mjs';
+import { createWeb } from './web.mjs';
 import { generations } from './generation.mjs';
 import { courseTransfer, packLimit } from './transfer.mjs';
 import { changeRoute, deleteCourse, listCourses, openLibrary, Problem, publish, routeLibrary, routeStudy, save, study, submit } from './library.mjs';
@@ -18,6 +19,7 @@ const files = new Map([
   ['/transfer.js', ['public/transfer.js', 'text/javascript']],
   ['/routes.js', ['public/routes.js', 'text/javascript']],
   ['/ai.js', ['public/ai.js', 'text/javascript']],
+  ['/web.js', ['public/web.js', 'text/javascript']],
   ['/generation.js', ['public/generation.js', 'text/javascript']],
   ['/pdf-course.js', ['public/pdf-course.js', 'text/javascript']],
   ['/pdf-extract.js', ['public/pdf-extract.js', 'text/javascript']],
@@ -84,12 +86,13 @@ async function readJSON(req, limit = 16384) {
   }
 }
 
-export function createApp({ testDir, testing = false, mock } = {}) {
+export function createApp({ testDir, testing = false, mock, webMock } = {}) {
   if (testing && !testDir) throw new Error('请指定独立临时测试目录');
   const paths = pathsFor(testDir);
   const libraries = new Map();
   const transfer = courseTransfer();
   let ai;
+  let web;
   function library(isDemo) {
     if (!libraries.has(isDemo)) {
       const dir = paths[Number(isDemo)];
@@ -134,6 +137,12 @@ export function createApp({ testDir, testing = false, mock } = {}) {
         const body = req.method === 'GET' ? undefined : await readJSON(req);
         ai ??= createAI(library(false), { testing: testDir !== undefined, mock });
         return json(200, await ai(aiPath[1], aiPath[2], req.method, body));
+      }
+      const webPath = /^\/api\/web(?:\/(preview|search|read))?$/.exec(req.url);
+      if (webPath) {
+        const body = req.method === 'GET' ? undefined : await readJSON(req);
+        web ??= createWeb(library(false), { testing: testDir !== undefined, mock: testDir !== undefined ? webMock : undefined });
+        return json(200, await web(webPath[1], req.method, body));
       }
       if (req.method === 'POST' && ['/api/courses', '/api/courses/import'].includes(req.url)) {
         const body = await readJSON(req, 1024 * 1024);

@@ -2,16 +2,12 @@ import { fields, Problem, text, transaction } from './library.mjs';
 import { createVault } from './vault.mjs';
 import { aiEndpoints } from './public/ai-endpoints.js';
 import { finishGeneration, parseGeneration, reserveGeneration } from './generation.mjs';
+import { externalAllowed, initExternalPolicy, localDay } from './external-policy.mjs';
 
 const limitMessage = '今日调用已达上限，请调整限额或明天再试';
 const conflict = '配置已变更，请刷新并重新确认接收方';
 const probe = '仅回复 OK';
 const instruction = '请用简短、易懂的中文讲解用户提供的内容。不要联网检索。';
-
-function localDay() {
-  const now = new Date();
-  return [now.getFullYear(), now.getMonth() + 1, now.getDate()].join('-');
-}
 
 function address(value, path) {
   const raw = text(value, path, 512).trim();
@@ -113,6 +109,7 @@ async function readReply(response, key, listing, generating) {
 
 export function createAI(db, { testing, mock, vault = createVault(!testing && process.platform === 'win32') }) {
   transaction(db, () => {
+    initExternalPolicy(db);
     db.exec(`
     CREATE TABLE IF NOT EXISTS ai_policy (
       id INTEGER PRIMARY KEY CHECK(id=1), revision INTEGER NOT NULL, enabled INTEGER NOT NULL, daily INTEGER NOT NULL
@@ -152,7 +149,7 @@ export function createAI(db, { testing, mock, vault = createVault(!testing && pr
     }
     const recent = db.prepare(`SELECT started, role, provider, model, action, status, tokens
       FROM usage_event ORDER BY rowid DESC LIMIT 10`).all();
-    return { revision, enabled: Boolean(enabled), daily, roles, day, used: count(day), recent,
+    return { revision, enabled: Boolean(enabled), external: externalAllowed(db), daily, roles, day, used: count(day), recent,
       windows: vault.windows, simulated: testing, probe, instruction };
   }
 
@@ -208,6 +205,7 @@ export function createAI(db, { testing, mock, vault = createVault(!testing && pr
     const input = explain ? text(body.input, '讲解内容', 2000) : probe;
     function authorize() {
       const current = check(body.revision);
+      if (!externalAllowed(db)) throw new Problem(403, '已关闭所有外部调用');
       if (!current.enabled) throw new Problem(403, '已关闭 AI 调用');
       if (count(localDay()) >= current.daily) throw new Problem(429, limitMessage);
     }

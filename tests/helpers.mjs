@@ -73,12 +73,12 @@ export async function simulate(endpoint, options) {
   return Response.json({ choices: [{ message: { content } }], usage: { total_tokens: 24 } });
 }
 
-export async function setup(mock = simulate) {
+export async function setup(mock = simulate, webMock) {
   const testDir = mkdtempSync(join(tmpdir(), 'l-up-test-'));
   let server;
   let port = 0;
   async function start() {
-    server = createApp({ testing: true, testDir, mock });
+    server = createApp({ testing: true, testDir, mock, webMock });
     server.listen(port, '127.0.0.1');
     await once(server, 'listening');
     port = server.address().port;

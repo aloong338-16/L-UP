@@ -1,8 +1,13 @@
 import { prepareGeneration, setup } from './helpers.mjs';
 import { readFileSync } from 'node:fs';
 import { client, generate, seedAssessment, seedPractice } from './transfer-fixture.mjs';
+import { webFixture } from './web-fixture.mjs';
 
-const app = await setup();
+const web = process.argv.includes('--web');
+if (web && process.argv.some(arg => !['--web', '--timed'].includes(arg) && arg.startsWith('--'))) {
+  throw new Error('联网取材验收入口不与其他预览模式合用');
+}
+const app = web ? await setup(() => { throw new Error('M08a 不调用模型'); }, webFixture().transport) : await setup();
 let second;
 const transfer = process.argv.includes('--transfer');
 if (transfer) {
@@ -38,7 +43,10 @@ if (fixture) {
     throw error;
   }
 }
-if (transfer) {
+if (web) {
+  console.log(`L-UP 临时联网取材验收库：${app.origin}/#web/`);
+  console.log('搜索与读取均使用合成响应，不需部署 SearXNG，不使用真实地址或密钥。');
+} else if (transfer) {
   console.log(`L-UP 临时验收库 A（合成 AI 课、多阶段与分头续学样课）：${app.origin}/`);
   console.log(`L-UP 临时验收库 B（空库，无 AI 配置）：${second.origin}/`);
   console.log('A 的模拟调用初始 2 次，B 为 0 次；离线包流程不应增加两库计次。');
