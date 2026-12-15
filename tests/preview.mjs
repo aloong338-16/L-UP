@@ -2,12 +2,15 @@ import { prepareGeneration, setup } from './helpers.mjs';
 import { readFileSync } from 'node:fs';
 import { client, generate, seedAssessment, seedPractice } from './transfer-fixture.mjs';
 import { webFixture } from './web-fixture.mjs';
+import { prepareWebCourse, simulateWebCourse } from './web-course-fixture.mjs';
 
 const web = process.argv.includes('--web');
-if (web && process.argv.some(arg => !['--web', '--timed'].includes(arg) && arg.startsWith('--'))) {
+const webCourse = process.argv.includes('--web-course');
+if ((web || webCourse) && process.argv.some(arg => ![web ? '--web' : '--web-course', '--timed'].includes(arg) && arg.startsWith('--'))) {
   throw new Error('联网取材验收入口不与其他预览模式合用');
 }
-const app = web ? await setup(() => { throw new Error('M08a 不调用模型'); }, webFixture().transport) : await setup();
+const app = webCourse ? await setup(simulateWebCourse, webFixture().transport) :
+  web ? await setup(() => { throw new Error('M08a 不调用模型'); }, webFixture().transport) : await setup();
 let second;
 const transfer = process.argv.includes('--transfer');
 if (transfer) {
@@ -21,9 +24,10 @@ if (transfer) {
     throw error;
   }
 }
-if (process.argv.some(arg => ['--generate', '--custom', '--pdf'].includes(arg))) {
+if (webCourse || process.argv.some(arg => ['--generate', '--custom', '--pdf'].includes(arg))) {
   try {
-    await prepareGeneration(app.origin);
+    if (webCourse) await prepareWebCourse(app.origin);
+    else await prepareGeneration(app.origin);
   } catch (error) {
     await app.cleanup();
     throw error;
@@ -43,7 +47,10 @@ if (fixture) {
     throw error;
   }
 }
-if (web) {
+if (webCourse) {
+  console.log(`L-UP 临时联网资料课验收库：${app.origin}/#generate/`);
+  console.log('已配置模拟搜索与普通通用 AI，所有请求只使用合成数据，不需部署 SearXNG。');
+} else if (web) {
   console.log(`L-UP 临时联网取材验收库：${app.origin}/#web/`);
   console.log('搜索与读取均使用合成响应，不需部署 SearXNG，不使用真实地址或密钥。');
 } else if (transfer) {

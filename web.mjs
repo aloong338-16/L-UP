@@ -4,6 +4,7 @@ import { fields, Problem, text, transaction } from './library.mjs';
 import { createVault } from './vault.mjs';
 import { pageText, snippet } from './web-text.mjs';
 import { pageUrl, pinPage, readResponse, searchEndpoint } from './web-transport.mjs';
+import { excerptId, webExcerpt, webLimits } from './public/web-scope.js';
 
 const timeout = 10000;
 const ttl = 10 * 60 * 1000;
@@ -69,6 +70,7 @@ export function createWeb(db, { testing, mock, vault = createVault(!testing && p
   });
   const tickets = new Map();
   const batches = new Map();
+  const readings = new Map();
   const policy = () => db.prepare('SELECT * FROM web_policy WHERE id=1').get();
   const usage = kind => db.prepare('SELECT COUNT(*) AS used FROM web_usage WHERE day=? AND kind=?')
     .get(localDay(), kind).used;
@@ -123,6 +125,7 @@ export function createWeb(db, { testing, mock, vault = createVault(!testing && p
     if (seal && !seal.encrypted) vault.remember(seal.reference, token);
     tickets.clear();
     batches.clear();
+    readings.clear();
     return snapshot();
   }
 
@@ -139,7 +142,7 @@ export function createWeb(db, { testing, mock, vault = createVault(!testing && p
   }
 
   function preview(body) {
-    fields(body, '发送预览', ['revision', 'kind', ...(body?.kind === 'search' ? ['query', 'limit'] : ['url', 'batch', 'indices'])]);
+    fields(body, '发送预览', ['revision', 'kind', ...(body?.kind === 'search' ? ['query', 'limit'] : ['url', 'batch', 'indices', 'capture'])]);
     let scope;
     let kind;
     let count;
@@ -153,6 +156,9 @@ export function createWeb(db, { testing, mock, vault = createVault(!testing && p
       scope = { query, limit: body.limit };
     } else if (body.kind === 'read') {
       kind = body.kind;
+      if (body.capture !== undefined && (typeof body.capture !== 'string' || !uuid.test(body.capture))) {
+        throw new Problem(400, '取材任务无效');
+      }
       if (body.url !== undefined) {
         if (body.batch !== undefined || body.indices !== undefined) throw new Problem(400, '请只选择一种读取方式');
         scope = { urls: [pageUrl(body.url).href] };
@@ -174,7 +180,7 @@ export function createWeb(db, { testing, mock, vault = createVault(!testing && p
     } else throw new Problem(400, '不支持的联网操作');
     const revision = body.revision;
     const row = authorize(revision, kind, count);
-    const id = remember(tickets, { revision, kind, scope, count });
+    const id = remember(tickets, { revision, kind, scope, count, capture: body.capture });
     return { id, kind, ...scope, count, remaining: (kind === 'search' ? row.dailySearch : row.dailyRead) - usage(kind),
       ...(kind === 'search' && { endpoint: row.endpoint, language: 'zh-CN', auth: Boolean(row.reference) }) };
   }
@@ -232,7 +238,7 @@ export function createWeb(db, { testing, mock, vault = createVault(!testing && p
       const results = candidates(data.bytes, key, scope.limit);
       return { batch: remember(batches, { results, revision }), searchedAt: Date.now(), results };
     });
-    return { pages: await Promise.all(urls.map(async (url, i) => {
+    const pages = await Promise.all(urls.map(async (url, i) => {
       try {
         return await run(i, async () => {
           const data = await readResponse(url, {
@@ -244,14 +250,44 @@ export function createWeb(db, { testing, mock, vault = createVault(!testing && p
       } catch (error) {
         return { url: url.href, error: error.message };
       }
-    })) };
+    }));
+    const capture = ticket.capture && policy().revision === revision && externalAllowed(db) && pages.some(page => !page.error);
+    if (!capture) return { pages };
+    const sources = pages.map(page => page.error ? page : { ...page, sourceId: randomUUID() });
+    return { pages: sources, reading: remember(readings, { pages: sources, revision, job: ticket.capture }) };
   }
 
-  return async (action, method, body) => {
+  function selectExcerpts(job, reading, selections) {
+    const batch = typeof reading === 'string' && readings.get(reading);
+    if (!batch || batch.job !== job || batch.expires <= Date.now() || batch.revision !== policy().revision) {
+      throw new Problem(409, '网页正文预览已过期，请重新确认读取');
+    }
+    if (!Array.isArray(selections) || !selections.length || selections.length > webLimits.selected) {
+      throw new Problem(400, `请选择 1 至 ${webLimits.selected} 个网页段落`);
+    }
+    const sources = new Map();
+    const used = new Set();
+    const excerpts = selections.map(selection => {
+      fields(selection, '网页摘录选择', ['sourceId', 'paragraph']);
+      const { sourceId, paragraph } = selection;
+      const page = batch.pages.find(page => page.sourceId && page.sourceId === sourceId);
+      if (!page || !Number.isInteger(paragraph) || !page.paragraphs[paragraph - 1]) throw new Problem(400, '所选段落不在本次读取中');
+      const id = excerptId(sourceId, paragraph);
+      if (used.has(id)) throw new Problem(400, '所选段落重复');
+      used.add(id);
+      sources.set(sourceId, { id: sourceId, title: page.title, url: page.url, readAt: page.readAt });
+      return { id, sourceId, paragraph, ...webExcerpt(page.paragraphs[paragraph - 1],
+        page.truncated && paragraph === page.paragraphs.length) };
+    });
+    return { sources: [...sources.values()], excerpts };
+  }
+
+  async function handle(action, method, body) {
     if (!action && method === 'GET') return snapshot();
     if (!action && method === 'PUT') return settings(body);
     if (action === 'preview' && method === 'POST') return preview(body);
     if (['search', 'read'].includes(action) && method === 'POST') return invoke(action, body);
     throw new Problem(405, '请求方法无效');
-  };
+  }
+  return { handle, selectExcerpts };
 }

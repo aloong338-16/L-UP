@@ -1,4 +1,5 @@
 import { escape, icon, request } from './shared.js';
+import { webExcerpt, webLimits } from './web-scope.js';
 
 const dialog = document.querySelector('#web-dialog');
 const post = (path, body) => request(`/api/web/${path}`, body, 'POST', 18000);
@@ -69,17 +70,24 @@ function previews(data) {
       <p class="web-error">${escape(page.error)}</p>` :
     `<article><h3>${escape(page.title)}</h3><p class="web-address">${escape(page.url)}</p>
       <small>读取于 ${time(page.readAt)}${page.truncated ? ' · 正文已截断（最多 12,000 字）' : ''}</small>
-      <div class="web-paragraphs">${page.paragraphs.map(line => `<p>${escape(line)}</p>`).join('')}</div>
+      <div class="web-paragraphs">${page.paragraphs.map((line, i) => {
+        if (!page.sourceId) return `<p>${escape(line)}</p>`;
+        const excerpt = webExcerpt(line, page.truncated && i === page.paragraphs.length - 1);
+        return `<label class="web-excerpt-choice">
+          <input type="checkbox" data-source="${page.sourceId}" value="${i + 1}" aria-label="${escape(page.title)} · 第 ${i + 1} 段">
+          <span><small>第 ${i + 1} 段${excerpt.truncated ? ' · 摘录已截断' : ''}</small>${escape(excerpt.text)}</span>
+        </label>`;
+      }).join('')}</div>
     </article>`}</li>`).join('')}</ul>`;
 }
 
-export function renderWeb(page, initial, settings, notice = '') {
+export function renderWeb(page, initial, settings, notice = '', { job, selectExcerpts } = {}) {
   let data = initial;
   let busy = false;
   const title = settings ? '联网取材设置' : '联网取材';
-  document.title = `L-UP · ${title}`;
-  page.innerHTML = `<div id="web">
-    <div class="heading web-heading"><h1>${title}</h1><div class="web-actions">
+  if (!selectExcerpts) document.title = `L-UP · ${title}`;
+  page.innerHTML = `<div id="web" ${selectExcerpts ? 'class="web-embedded"' : ''}>
+    <div class="heading web-heading">${selectExcerpts ? '<h3>网页取材</h3>' : `<h1>${title}</h1>`}<div class="web-actions">
       ${settings ? `<button class="secondary" data-go="ai/">${icon('arrow-left')}AI 设置</button>
         <button class="secondary" data-go="web/">${icon('globe')}联网取材</button>` :
         `<button class="secondary" data-go="web/settings">${icon('settings-2')}取材设置</button>`}
@@ -87,7 +95,7 @@ export function renderWeb(page, initial, settings, notice = '') {
     ${data.simulated ? `<p class="notice">${icon('flask-conical')}隔离验收库 · 搜索与网页均为模拟</p>` : ''}
     <p id="web-status" role="status" hidden></p><p id="web-error" class="web-error" role="alert" hidden></p>
     <div class="web-layout"><div class="web-main"></div>
-      <aside class="web-meter" aria-label="本机用量">${activity(data)}</aside></div></div>`;
+      ${selectExcerpts ? '<small class="web-job-usage"></small>' : `<aside class="web-meter" aria-label="本机用量">${activity(data)}</aside>`}</div></div>`;
   const root = page.querySelector('#web');
   const find = selector => root.querySelector(selector);
   const announce = (selector, message) => {
@@ -97,7 +105,13 @@ export function renderWeb(page, initial, settings, notice = '') {
   };
   const main = find('.web-main');
   const permit = () => !data.external ? '已关闭所有外部调用' : !data.enabled ? '已关闭联网取材' : '';
-  const updateUsage = () => { find('.web-meter').innerHTML = activity(data); };
+  const updateUsage = () => {
+    const meter = find('.web-meter');
+    if (meter) meter.innerHTML = activity(data);
+    const jobUsage = find('.web-job-usage');
+    if (jobUsage) jobUsage.textContent = `今日搜索 ${data.searched} / ${data.dailySearch} 次 · 读取 ${data.read} / ${data.dailyRead} 页`;
+  };
+  updateUsage();
   const refresh = async () => {
     const next = await request('/api/web');
     if (data.revision !== next.revision) {
@@ -118,7 +132,8 @@ export function renderWeb(page, initial, settings, notice = '') {
     setBusy(true);
     announce('#web-error', '');
     try {
-      const preview = await post('preview', { revision: data.revision, ...body });
+      const preview = await post('preview', { revision: data.revision, ...body,
+        ...(selectExcerpts && body.kind === 'read' && { capture: job }) });
       if (!root.isConnected) return;
       confirmScope(preview, async () => {
         setBusy(true);
@@ -264,8 +279,37 @@ export function renderWeb(page, initial, settings, notice = '') {
   }
   function showPages(result) {
     const output = find('#web-pages');
-    output.innerHTML = previews(result);
+    const content = previews(result);
+    output.innerHTML = selectExcerpts && result.reading ? `<form class="web-excerpt-form">${content}
+      <div class="web-actions"><button type="submit" class="primary" disabled>${icon('save')}保存所选摘录</button>
+        <small aria-live="polite">已选 0 / ${webLimits.selected} 段</small></div></form>` : content;
+    const form = output.querySelector('form');
+    if (form) {
+      const choices = [...form.querySelectorAll('[data-source]')];
+      const picked = () => choices.filter(choice => choice.checked);
+      form.onchange = () => {
+        const count = picked().length;
+        form.querySelector('button').disabled = !count;
+        form.querySelector('[aria-live]').textContent = `已选 ${count} / ${webLimits.selected} 段`;
+        for (const choice of choices) choice.disabled = count >= webLimits.selected && !choice.checked;
+      };
+      form.onsubmit = async event => {
+        event.preventDefault();
+        if (busy || !picked().length) return;
+        setBusy(true);
+        announce('#web-error', '');
+        try {
+          await selectExcerpts({ reading: result.reading, selections: picked().map(choice => ({
+            sourceId: choice.dataset.source, paragraph: Number(choice.value)
+          })) });
+        } catch (error) {
+          announce('#web-error', error.status ? error.message : '保存结果未知，请刷新任务核对。');
+          find('#web-error').scrollIntoView({ block: 'nearest' });
+        } finally { setBusy(false); }
+      };
+    }
     output.hidden = false;
+    lucide.createIcons();
     output.scrollIntoView({ block: 'nearest' });
   }
   lucide.createIcons();

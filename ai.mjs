@@ -195,7 +195,7 @@ export function createAI(db, { testing, mock, vault = createVault(!testing && pr
   async function invoke(role, action, body) {
     const explain = action === 'explain';
     const listing = action === 'models';
-    const generating = ['diagnosis', 'outline', 'chapter', 'pdf-chapter'].includes(action);
+    const generating = ['diagnosis', 'outline', 'chapter', 'pdf-chapter', 'web-chapter'].includes(action);
     fields(body, '调用', ['revision', 'confirm', 'id', ...(generating ? ['job', 'jobRevision'] : explain ? ['input'] : ['draft'])]);
     if (body.confirm !== true || typeof body.id !== 'string' || !/^[a-f0-9-]{36}$/.test(body.id)) {
       throw new Problem(400, '请确认本次发送');

@@ -6,6 +6,7 @@ import { renderGeneration } from './generation.js';
 import { openPackExport, openPackImport } from './transfer.js';
 import { renderPdfSources } from './pdf-course.js';
 import { renderWeb } from './web.js';
+import { renderWebSources, webCitations, webCitedText } from './web-course.js';
 
 const bar = document.querySelector('#bar');
 const page = document.querySelector('#page');
@@ -262,6 +263,7 @@ function renderStudy() {
   const course = courses.find(c => c.id === id);
   const index = lessons.indexOf(current);
   const { exercise } = current;
+  const refs = current.webRefs;
   const choice = exercise && drafts[exercise.id].value;
   const stage = session.stages.find(s => s.lessons.includes(current.id));
   const passed = stage?.passed && stage === session.stages.at(-1);
@@ -289,10 +291,11 @@ function renderStudy() {
         <button id="save" title="手动保存" aria-label="手动保存">${icon('save')}</button>
       </div>
       <section data-point="text"><h1>${escape(current.title)}</h1>
-        ${['ai', 'pack-ai'].includes(course.source) ? '<small>通用 AI 生成 · 未联网取材，内容与答案请自行核对</small>' : ''}
-        <p>${escape(current.text)}</p></section>
-      ${current.example ? `<section data-point="example"><h3>示例</h3><pre>${escape(current.example)}</pre>
-        ${current.note ? `<p>${escape(current.note)}</p>` : ''}</section>` : ''}
+        ${refs ? '<small>网页资料 · 通用 AI 生成，内容与答案请自行核对</small>' :
+          ['ai', 'pack-ai'].includes(course.source) ? '<small>通用 AI 生成 · 未联网取材，内容与答案请自行核对</small>' : ''}
+        ${webCitedText(current.text, refs?.paragraphs, refs)}</section>
+      ${current.example ? `<section data-point="example"><h3>示例</h3>${webCitedText(current.example, refs?.example, refs, 'pre')}
+        ${current.note ? webCitedText(current.note, refs?.summary, refs) : ''}</section>` : ''}
       ${exercise ? `<section data-point="exercise">
         <h3>${exercise.graded ? '阶段考核' : '随堂练习'} <small id="draft">${hint}</small></h3>
         <fieldset><legend>${escape(exercise.prompt)}</legend>
@@ -300,8 +303,10 @@ function renderStudy() {
             <span>${letter(i)}</span>${escape(option)}</label>`).join('')}
         </fieldset>
         ${exercise.graded ? grading(exercise, choice, history) : '<small>本题未设标准答案，仅保存草稿</small>'}
+        ${refs ? webCitations(refs.exercise, refs) : ''}
       </section>` : ''}
       ${renderPdfSources(current.pdfRefs, session.pdfSource)}
+      ${renderWebSources(refs, session.webExcerpts)}
       ${stageStatus(stage)}
       <footer><button data-index="${index - 1}" ${index ? '' : 'disabled'}>${icon('chevron-left')}上一节</button>
         <button id="read" aria-pressed="${read.includes(current.id)}">${icon('circle-check')}${read.includes(current.id) ? '已读' : '标记已读'}</button>
@@ -499,11 +504,13 @@ async function navigate(target, nextDemo = demo, notice = '', makeup = false) {
     const generation = !nextDemo && /^generate\/(custom|pdf|[a-f0-9-]{36})?$/.exec(target);
     const jobs = generation && await request('/api/generations');
     if (generation?.[1]) {
-      const index = jobs.findIndex(item => item.id === generation[1] && item.pdf);
+      const index = jobs.findIndex(item => item.id === generation[1] && (item.pdf || item.web));
       if (index !== -1) jobs[index] = await request(`/api/generations/${generation[1]}`);
     }
     const ai = generation || (!nextDemo && target === 'ai/') ? await request('/api/ai') : null;
     const web = !nextDemo && ['web/', 'web/settings'].includes(target) ? await request('/api/web') : null;
+    const jobWeb = jobs && jobs.some(item => item.id === generation[1] && item.web && !item.version && !item.busy) ?
+      await request('/api/web') : null;
     const catalog = path && !path[2] ? await request('/api/routes') : null;
     const nextCourses = catalog?.courses ?? await request(`${base(nextDemo)}/courses`);
     const course = nextCourses.find(c => c.id === (path ? path[2] : target));
@@ -527,7 +534,7 @@ async function navigate(target, nextDemo = demo, notice = '', makeup = false) {
       }
       renderStudy();
     } else if (catalog) renderRoutes(page, catalog, routeId, notice, navigate);
-    else if (generation) renderGeneration(page, jobs, generation[1], ai, navigate, notice);
+    else if (generation) renderGeneration(page, jobs, generation[1], ai, navigate, notice, jobWeb);
     else if (ai) renderAI(page, ai);
     else if (web) renderWeb(page, web, view === 'web-settings', notice);
     else renderLibrary(notice);
@@ -593,6 +600,12 @@ document.addEventListener('click', event => {
   else if (resolve) resolveError(resolve);
   else if (go === 'demo' || go === 'exit') navigate('home', go === 'demo');
   else if (go || course) navigate(go || course, demo, '', button.hasAttribute('data-makeup'));
+  else if (button.dataset.webCite) {
+    const source = document.getElementById(`web-citation-${button.dataset.webCite}`);
+    source.open = true;
+    source.querySelector('summary').focus({ preventScroll: true });
+    source.scrollIntoView({ block: 'nearest' });
+  }
   else if (button.id === 'submit-answer') submitAnswer();
   else if (button.id === 'explain') explainLesson(session.current.text, navigate);
   else if (button.id === 'save') {

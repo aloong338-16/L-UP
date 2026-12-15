@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { trackRecordChange } from './learning-sync.mjs';
 import { pdfLimits, pdfPage, pdfSections } from './public/pdf-scope.js';
+import { excerptId, sourceId, webLimits, webParagraphs } from './public/web-scope.js';
 
 export class Problem extends Error {
   constructor(status, message, current) {
@@ -49,6 +50,49 @@ function identifier(value, path, used) {
   used?.add(value);
 }
 
+function validateWebRefs(lesson, path) {
+  const refs = lesson.webRefs;
+  fields(refs, path, ['sources', 'excerpts', 'paragraphs', 'example', 'summary', 'exercise']);
+  if (lesson.pdfRefs !== undefined || !lesson.example || !lesson.note || lesson.exercise?.answer === undefined ||
+      !lesson.exercise.explanation || ![refs.sources, refs.excerpts].every(items =>
+        Array.isArray(items) && items.length >= 1 && items.length <= webLimits.selected)) {
+    invalid(path, '需提供网页出处、摘录定位、各段引用和完整练习');
+  }
+  const sources = new Set();
+  for (const item of refs.sources) {
+    fields(item, path, ['id', 'title', 'url', 'readAt']);
+    text(item.title, '网页标题', 200);
+    const url = URL.parse(text(item.url, '网页地址', 4096));
+    if (typeof item.id !== 'string' || !sourceId.test(item.id) || sources.has(item.id) ||
+        url?.protocol !== 'https:' || url.href !== item.url || url.username || url.password || url.port || url.hash ||
+        !Number.isSafeInteger(item.readAt) || item.readAt < 1 || item.readAt > 8.64e15) {
+      invalid(path, '网页出处无效');
+    }
+    sources.add(item.id);
+  }
+  const located = new Set();
+  const excerpts = new Set();
+  for (const item of refs.excerpts) {
+    fields(item, path, ['id', 'sourceId', 'paragraph']);
+    if (!sources.has(item.sourceId) || !Number.isInteger(item.paragraph) || item.paragraph < 1 || item.paragraph > 12000 ||
+        item.id !== excerptId(item.sourceId, item.paragraph) || excerpts.has(item.id)) invalid(path, '摘录定位无效');
+    located.add(item.sourceId);
+    excerpts.add(item.id);
+  }
+  const cited = new Set();
+  function check(ids) {
+    if (!Array.isArray(ids) || !ids.length || ids.length > excerpts.size || new Set(ids).size !== ids.length ||
+        ids.some(id => !excerpts.has(id))) invalid(path, '引用必须指向已知摘录');
+    ids.forEach(id => cited.add(id));
+  }
+  for (const [key, value] of [['paragraphs', lesson.text], ['example', lesson.example], ['summary', lesson.note]]) {
+    if (!Array.isArray(refs[key]) || refs[key].length !== webParagraphs(value).length) invalid(path, '引用需逐段对应');
+    refs[key].forEach(check);
+  }
+  check(refs.exercise);
+  if (cited.size !== excerpts.size || located.size !== sources.size) invalid(path, '不保留未引用的网页出处或摘录定位');
+}
+
 export function validateCourse(item, path, versions) {
   fields(item, path, ['course', 'version', 'title', 'category', 'symbol', 'lessons']);
   const { course, version, title, category = '未分类', lessons } = item;
@@ -65,7 +109,7 @@ export function validateCourse(item, path, versions) {
   const questions = new Set();
   for (const [i, lesson] of lessons.entries()) {
     const at = `${path} 第 ${i + 1} 节`;
-    fields(lesson, at, ['id', 'title', 'text', 'example', 'note', 'exercise', 'newStage', 'pdfRefs']);
+    fields(lesson, at, ['id', 'title', 'text', 'example', 'note', 'exercise', 'newStage', 'pdfRefs', 'webRefs']);
     if (lesson.newStage !== undefined && (typeof lesson.newStage !== 'boolean' || (!i && lesson.newStage))) {
       invalid(`${at}.newStage`, '需要布尔值，第一节不能另起阶段');
     }
@@ -88,6 +132,7 @@ export function validateCourse(item, path, versions) {
         invalid(at, 'PDF 引用必须为各部分提供有效页号');
       }
     }
+    if (lesson.webRefs !== undefined) validateWebRefs(lesson, `${at} 网页引用`);
     if (q === undefined) continue;
     fields(q, `${at} 单选题`, ['id', 'prompt', 'options', 'answer', 'explanation']);
     identifier(q.id, `${at}.exercise.id`, questions);
@@ -201,6 +246,9 @@ export function openLibrary(file, demo) {
       if (!db.prepare("SELECT 1 FROM pragma_table_info('generation_job') WHERE name='pdf'").get()) {
         db.exec('ALTER TABLE generation_job ADD COLUMN pdf TEXT');
       }
+      if (!db.prepare("SELECT 1 FROM pragma_table_info('generation_job') WHERE name='web'").get()) {
+        db.exec('ALTER TABLE generation_job ADD COLUMN web TEXT');
+      }
       if (!db.prepare('SELECT 1 FROM record_replica WHERE id=1').get()) {
         db.prepare('INSERT INTO record_replica VALUES (1, ?)').run(randomUUID());
       }
@@ -244,6 +292,7 @@ export function listCourses(db, courseId = null) {
       passed: stages.filter(s => passed.has(s.number)).length,
       pendingStage: stages.find(s => !passed.has(s.number))?.number ?? null,
       ...(items.some(item => item.pdfRefs) && { pdf: true }),
+      ...(items.some(item => item.webRefs) && { web: true }),
       routes: JSON.parse(referencesJson) };
   });
 }
@@ -416,8 +465,13 @@ export function study(db, version) {
   const cited = new Set(visible.flatMap(item => Object.values(item.pdfRefs ?? {}).flat()));
   const raw = cited.size && db.prepare('SELECT pdf FROM generation_job WHERE version=?').get(version)?.pdf;
   const pdfSource = raw && JSON.parse(raw);
+  const webIds = new Set(visible.flatMap(item => item.webRefs?.excerpts.map(excerpt => excerpt.id) ?? []));
+  const web = webIds.size && db.prepare('SELECT web FROM generation_job WHERE version=?').get(version)?.web;
+  const webExcerpts = web && JSON.parse(web).excerpts.filter(item => webIds.has(item.id))
+    .map(({ id, text, truncated }) => ({ id, text, truncated }));
   return { lessons: visible, published, progress, drafts, stages, attempts,
-    ...(pdfSource && { pdfSource: { name: pdfSource.name, pages: pdfSource.pages.filter(item => cited.has(item.page)) } }) };
+    ...(pdfSource && { pdfSource: { name: pdfSource.name, pages: pdfSource.pages.filter(item => cited.has(item.page)) } }),
+    ...(webExcerpts && { webExcerpts }) };
 }
 
 function checkUnlocked(db, version, lessons, ids) {

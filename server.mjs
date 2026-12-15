@@ -20,6 +20,8 @@ const files = new Map([
   ['/routes.js', ['public/routes.js', 'text/javascript']],
   ['/ai.js', ['public/ai.js', 'text/javascript']],
   ['/web.js', ['public/web.js', 'text/javascript']],
+  ['/web-course.js', ['public/web-course.js', 'text/javascript']],
+  ['/web-scope.js', ['public/web-scope.js', 'text/javascript']],
   ['/generation.js', ['public/generation.js', 'text/javascript']],
   ['/pdf-course.js', ['public/pdf-course.js', 'text/javascript']],
   ['/pdf-extract.js', ['public/pdf-extract.js', 'text/javascript']],
@@ -103,6 +105,9 @@ export function createApp({ testDir, testing = false, mock, webMock } = {}) {
     }
     return libraries.get(isDemo);
   }
+  const webService = () => web ??= createWeb(library(false), {
+    testing: testDir !== undefined, mock: testDir !== undefined ? webMock : undefined
+  });
 
   const server = createServer(async (req, res) => {
     res.setHeader('Content-Security-Policy', "default-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'");
@@ -130,9 +135,13 @@ export function createApp({ testDir, testing = false, mock, webMock } = {}) {
       const jobs = /^\/api\/generations(?:\/([a-f0-9-]{36}))?$/.exec(req.url);
       if (jobs) {
         const body = req.method === 'GET' ? undefined : await readJSON(req, 64 * 1024);
-        return json(200, generations(library(false), req.method, jobs[1], body));
+        const db = library(false);
+        return json(200, generations(db, req.method, jobs[1], body, (job, reading, selections) => {
+          if (!web) throw new Problem(409, '网页正文预览已过期，请重新确认读取');
+          return web.selectExcerpts(job, reading, selections);
+        }));
       }
-      const aiPath = /^\/api\/ai(?:\/(general|search|policy)(?:\/(test|explain|models|diagnosis|outline|chapter|pdf-chapter))?)?$/.exec(req.url);
+      const aiPath = /^\/api\/ai(?:\/(general|search|policy)(?:\/(test|explain|models|diagnosis|outline|chapter|pdf-chapter|web-chapter))?)?$/.exec(req.url);
       if (aiPath) {
         const body = req.method === 'GET' ? undefined : await readJSON(req);
         ai ??= createAI(library(false), { testing: testDir !== undefined, mock });
@@ -141,8 +150,7 @@ export function createApp({ testDir, testing = false, mock, webMock } = {}) {
       const webPath = /^\/api\/web(?:\/(preview|search|read))?$/.exec(req.url);
       if (webPath) {
         const body = req.method === 'GET' ? undefined : await readJSON(req);
-        web ??= createWeb(library(false), { testing: testDir !== undefined, mock: testDir !== undefined ? webMock : undefined });
-        return json(200, await web(webPath[1], req.method, body));
+        return json(200, await webService().handle(webPath[1], req.method, body));
       }
       if (req.method === 'POST' && ['/api/courses', '/api/courses/import'].includes(req.url)) {
         const body = await readJSON(req, 1024 * 1024);
