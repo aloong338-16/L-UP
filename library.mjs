@@ -47,7 +47,7 @@ function identifier(value, path, used) {
   used?.add(value);
 }
 
-function validateCourse(item, path, versions) {
+export function validateCourse(item, path, versions) {
   fields(item, path, ['course', 'version', 'title', 'category', 'symbol', 'lessons']);
   const { course, version, title, category = '未分类', lessons } = item;
   identifier(course, `${path}.course`);
@@ -106,7 +106,7 @@ function validateBatch(body) {
   return items.map((item, i) => validateCourse(item, `课程 ${i + 1}`, versions));
 }
 
-function insertCourses(db, courses, source) {
+export function insertCourses(db, courses, source) {
   const exists = db.prepare('SELECT 1 FROM course_version WHERE id=?');
   for (const { version } of courses) {
     if (exists.get(version)) throw new Problem(409, `版本 ${version} 已存在，请使用新的版本 ID`);
@@ -164,6 +164,12 @@ export function openLibrary(file, demo) {
           requirement TEXT NOT NULL, PRIMARY KEY (route, position), UNIQUE (route, version)
         );
         CREATE INDEX IF NOT EXISTS route_version ON route_step(version);
+        CREATE TABLE IF NOT EXISTS generation_job (
+          id TEXT PRIMARY KEY, course TEXT NOT NULL, topic TEXT NOT NULL, depth TEXT NOT NULL,
+          outline TEXT, selected INTEGER NOT NULL DEFAULT 0, revision INTEGER NOT NULL DEFAULT 1,
+          request TEXT, expires INTEGER, error TEXT,
+          version TEXT UNIQUE REFERENCES course_version(id) ON DELETE CASCADE
+        );
       `);
       const kind = demo ? 'demo' : 'personal';
       const existing = db.prepare('SELECT kind FROM library').get();

@@ -2,6 +2,7 @@ import { openPublisher } from './publisher.js';
 import { escape, icon, request } from './shared.js';
 import { renderRoutes } from './routes.js';
 import { renderAI, explainLesson } from './ai.js';
+import { renderGeneration } from './generation.js';
 
 const bar = document.querySelector('#bar');
 const page = document.querySelector('#page');
@@ -30,7 +31,7 @@ function renderHeader() {
     <button class="brand" data-go="home"><span>${icon('book-open')}</span>L-UP</button>
     <nav>
       <button data-go="home" class="${view === 'home' ? 'active' : ''}">${icon('house')}学习首页</button>
-      <button data-go="library" class="${view === 'library' || (session && !routeId) ? 'active' : ''}">${icon('library-big')}课程库</button>
+      <button data-go="library" class="${view === 'library' || view === 'generate' || (session && !routeId) ? 'active' : ''}">${icon('library-big')}课程库</button>
       ${demo ? '' : `<button data-go="routes/${routeId ?? ''}" class="${view === 'routes' || routeId ? 'active' : ''}">${icon('route')}学习路线</button>`}
       ${demo ? '' : `<button data-go="ai/" class="${view === 'ai' ? 'active' : ''}">${icon('settings-2')}AI 设置</button>`}
     </nav>
@@ -43,6 +44,7 @@ function renderHeader() {
 
 function publishActions() {
   return `<div class="publish-actions">
+    <button class="secondary" data-go="generate/">${icon('sparkles')}AI 建课</button>
     <button class="secondary" data-publish="import">${icon('file-up')}导入 JSON</button>
     <button class="primary" data-publish="manual">${icon('plus')}新建课程</button>
   </div>`;
@@ -66,7 +68,7 @@ function emptyLibrary() {
 function card(course) {
   const { id, progress, total, title, symbol, category, drafts } = course;
   const count = progress?.read.length ?? 0;
-  const source = { manual: '手动创建', json: 'JSON 导入' }[course.source] ?? '本地课程';
+  const source = { manual: '手动创建', json: 'JSON 导入', ai: 'AI 生成' }[course.source] ?? '本地课程';
   const detail = view === 'library' ? `${source} · 课程 ${escape(course.course)} · ` : '';
   const status = progress?.completed ? '阅读已完成' : progress ? `已读 ${count} / ${total} 节` : '未开始';
   const assessed = course.stages > 0;
@@ -276,7 +278,9 @@ function renderStudy() {
         <span role="status" id="status"></span>
         <button id="save" title="手动保存" aria-label="手动保存">${icon('save')}</button>
       </div>
-      <section data-point="text"><h1>${escape(current.title)}</h1><p>${escape(current.text)}</p></section>
+      <section data-point="text"><h1>${escape(current.title)}</h1>
+        ${course.source === 'ai' ? '<small>通用 AI 生成 · 未联网取材，内容与答案请自行核对</small>' : ''}
+        <p>${escape(current.text)}</p></section>
       ${current.example ? `<section data-point="example"><h3>示例</h3><pre>${escape(current.example)}</pre>
         ${current.note ? `<p>${escape(current.note)}</p>` : ''}</section>` : ''}
       ${exercise ? `<section data-point="exercise">
@@ -471,13 +475,16 @@ async function submitAnswer() {
 
 async function navigate(target, nextDemo = demo, notice = '', makeup = false) {
   if (switching) return;
+  if (page.querySelector('#generation[data-dirty]') && !window.confirm('尚有未保存的修改，放弃修改并离开？')) return;
   switching = true;
   page.inert = true;
   try {
     if (session && !(await flush(session))) return;
     // A slash keeps the route namespace separate from valid course IDs such as "routes".
     const path = !nextDemo && /^routes\/(?:([a-f0-9-]{36})(?:\/([\w-]+))?)?$/.exec(target);
-    const ai = !nextDemo && target === 'ai/' ? await request('/api/ai') : null;
+    const generation = !nextDemo && /^generate\/([a-f0-9-]{36})?$/.exec(target);
+    const jobs = generation && await request('/api/generations');
+    const ai = generation || (!nextDemo && target === 'ai/') ? await request('/api/ai') : null;
     const catalog = path && !path[2] ? await request('/api/routes') : null;
     const nextCourses = catalog?.courses ?? await request(`${base(nextDemo)}/courses`);
     const course = nextCourses.find(c => c.id === (path ? path[2] : target));
@@ -487,7 +494,7 @@ async function navigate(target, nextDemo = demo, notice = '', makeup = false) {
     demo = nextDemo;
     courses = nextCourses;
     routeId = catalog ? (catalog.routes.find(r => r.id === path[1]) ?? catalog.routes[0])?.id : path?.[1];
-    view = course ? 'study' : catalog ? 'routes' : ai ? 'ai' : target === 'library' ? 'library' : 'home';
+    view = course ? 'study' : catalog ? 'routes' : generation ? 'generate' : ai ? 'ai' : target === 'library' ? 'library' : 'home';
     session = course ? newSession(course.id, data) : null;
     retry = null;
     alertBox.hidden = true;
@@ -500,6 +507,7 @@ async function navigate(target, nextDemo = demo, notice = '', makeup = false) {
       }
       renderStudy();
     } else if (catalog) renderRoutes(page, catalog, routeId, notice, navigate);
+    else if (generation) renderGeneration(page, jobs, generation[1], ai, navigate, notice);
     else if (ai) renderAI(page, ai);
     else renderLibrary(notice);
     lucide.createIcons();
@@ -509,6 +517,7 @@ async function navigate(target, nextDemo = demo, notice = '', makeup = false) {
     if (makeup) page.querySelector('[data-point=exercise]')?.scrollIntoView({ block: 'center' });
     const hash = catalog ? `routes/${routeId ?? ''}` : path || ai ? target : `${demo ? 'demo/' : ''}${course?.id ?? view}`;
     history.replaceState(null, '', `#${hash}`);
+    if (generation) return { jobs, ai };
   } catch (error) {
     retry = () => navigate(target, nextDemo, notice, makeup);
     alertBox.innerHTML = [403, 404, 409].includes(error.status) && target.startsWith('routes/') ?
@@ -595,7 +604,7 @@ function trackPosition() {
 }
 window.addEventListener('scroll', trackPosition);
 window.addEventListener('beforeunload', event => {
-  if (session?.dirty.size || session?.scrollPatch) {
+  if (session?.dirty.size || session?.scrollPatch || page.querySelector('#generation[data-dirty]')) {
     event.preventDefault();
     event.returnValue = true;
   }

@@ -1,6 +1,7 @@
 import { fields, Problem, text, transaction } from './library.mjs';
 import { createVault } from './vault.mjs';
 import { aiEndpoints } from './public/ai-endpoints.js';
+import { finishGeneration, parseGeneration, reserveGeneration } from './generation.mjs';
 
 const limitMessage = '今日调用已达上限，请调整限额或明天再试';
 const conflict = '配置已变更，请刷新并重新确认接收方';
@@ -52,7 +53,7 @@ function sameRecipient(old, row) {
     (old.modelsEndpoint || modelAddress(old.endpoint)) === row.modelsEndpoint;
 }
 
-async function readReply(response, key, listing) {
+async function readReply(response, key, listing, generating) {
   if (!response.ok) {
     await response.body?.cancel();
     if ([401, 403].includes(response.status)) throw new Problem(502, '服务认证失败，请核对密钥和权限');
@@ -99,6 +100,7 @@ async function readReply(response, key, listing) {
     throw Object.assign(new Problem(502, message), { tokens: usage });
   }
   if (choice?.finish_reason === 'content_filter') invalid('服务商过滤了本次回复');
+  if (generating && choice?.finish_reason === 'length') invalid('生成内容被截断，未保存模型回复');
   if (typeof reply !== 'string' || !reply.trim()) {
     if (choice?.finish_reason === 'length') invalid('达到输出上限，模型尚未返回正文');
     if (!choice?.message) invalid('返回格式与 Chat Completions 不匹配，请核对聊天接口和模型');
@@ -196,11 +198,13 @@ export function createAI(db, { testing, mock, vault = createVault(!testing && pr
   async function invoke(role, action, body) {
     const explain = action === 'explain';
     const listing = action === 'models';
-    fields(body, '调用', ['revision', 'confirm', 'id', ...(explain ? ['input'] : ['draft'])]);
+    const generating = action === 'outline' || action === 'chapter';
+    fields(body, '调用', ['revision', 'confirm', 'id', ...(generating ? ['job', 'jobRevision'] : explain ? ['input'] : ['draft'])]);
     if (body.confirm !== true || typeof body.id !== 'string' || !/^[a-f0-9-]{36}$/.test(body.id)) {
       throw new Problem(400, '请确认本次发送');
     }
     if (explain && role !== 'general') throw new Problem(400, '仅通用 AI 可讲解');
+    if (generating && role !== 'general') throw new Problem(400, '仅通用 AI 可生成课程');
     const input = explain ? text(body.input, '讲解内容', 2000) : probe;
     function authorize() {
       const current = check(body.revision);
@@ -214,18 +218,20 @@ export function createAI(db, { testing, mock, vault = createVault(!testing && pr
     if (!body.draft?.key && !sameRecipient(old, row)) throw new Problem(400, '首次配置或更换接收方时须重新填写密钥');
     const key = body.draft?.key || await vault.open(old);
     // Recheck consent after unlocking, then reserve the slot before any network I/O.
-    transaction(db, () => {
+    const generation = transaction(db, () => {
       authorize();
       const result = db.prepare(`INSERT OR IGNORE INTO usage_event VALUES(?,?,?,?,?,?,?,'unknown',NULL)`)
         .run(body.id, localDay(), Date.now(), role, row.provider, row.model, action);
       if (!result.changes) throw new Problem(409, '该请求已计次，请核对调用记录');
+      if (generating) return reserveGeneration(db, action, body);
     });
-    const signal = AbortSignal.timeout(15000);
+    const signal = AbortSignal.timeout(generating ? 75000 : 15000);
     let outcome;
     let failure;
+    let result;
     try {
-      const messages = explain ? [{ role: 'system', content: instruction }] : [];
-      messages.push({ role: 'user', content: input });
+      const messages = explain || generating ? [{ role: 'system', content: generation?.instruction ?? instruction }] : [];
+      messages.push({ role: 'user', content: generation?.input ?? input });
       const send = testing ? mock : fetch;
       const response = listing ? await send(row.modelsEndpoint, {
         method: 'GET', signal, redirect: 'manual',
@@ -233,17 +239,23 @@ export function createAI(db, { testing, mock, vault = createVault(!testing && pr
       }) : await send(aiEndpoints(row.endpoint).chat, {
         method: 'POST', signal, redirect: 'manual',
         headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ model: row.model, messages, max_tokens: explain ? 800 : 16 })
+        body: JSON.stringify({ model: row.model, messages, max_tokens: generating ? (action === 'outline' ? 1200 : 5000) : explain ? 800 : 16 })
       });
-      outcome = await readReply(response, key, listing);
+      outcome = await readReply(response, key, listing, generating);
+      if (generating) result = parseGeneration(generation.job, outcome.reply, key);
     } catch (error) {
       failure = error instanceof Problem ? error :
         new Problem(502, signal.aborted || error.name === 'TimeoutError' ?
           '调用超时，结果未知，请先核对服务商用量' : '连接中断，结果未知，请先核对服务商用量');
     }
-    const status = outcome ? 'ok' : failure.message.includes('结果未知') ? 'unknown' : 'failed';
-    db.prepare('UPDATE usage_event SET status=?, tokens=? WHERE id=?').run(status, outcome?.tokens ?? failure?.tokens ?? null, body.id);
+    const status = !failure ? 'ok' : failure.message.includes('结果未知') ? 'unknown' : 'failed';
+    const saved = transaction(db, () => {
+      db.prepare('UPDATE usage_event SET status=?, tokens=? WHERE id=?')
+        .run(status, outcome?.tokens ?? failure?.tokens ?? null, body.id);
+      if (generating) return finishGeneration(db, generation.job, body.id, result, failure);
+    });
     if (failure) throw failure;
+    if (generating) return saved;
     if (listing) return outcome;
     return { message: explain ? outcome.reply : '连接成功，未验证检索能力', tokens: outcome.tokens };
   }

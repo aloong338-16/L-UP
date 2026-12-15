@@ -340,6 +340,27 @@ footer button { padding: 8px 10px; border-radius: 6px; font-size: 14px; }
 .ai-history time { justify-content: start; }
 .ai-history strong { text-align: right; }
 .ai-history .warning, #ai [data-op=remove]:hover { color: var(--danger); }
+#generation .editor { padding: 0 4px 12px; }
+#generation h2, #generation .notice, #generation [role=alert] { margin-bottom: 18px; }
+#generation .route-list button:first-child { display: flex; justify-content: start; }
+#generation [role=alert] { background: var(--sand); color: var(--danger); padding: 12px; border-radius: 6px; }
+#generation [role=status] { display: block; margin-top: 12px; }
+#generation .ai-actions { margin-top: 24px; }
+#generation .heading { margin-bottom: 16px; }
+#generation [data-add], #generation .published strong, #generation .ai-tip button { color: var(--green); }
+#generation [data-discard] { margin-left: auto; width: 36px; height: 36px; color: var(--muted); }
+#generation [data-discard]:hover, #generation [data-edit=remove]:hover { color: var(--danger); }
+#generation .published { padding-left: 24px; }
+#generation .published li { padding: 6px 0; }
+#generation .published strong, #generation .published small { display: inline; margin-left: 8px; font-size: 13px; }
+.outline { margin: 0; padding: 0; }
+.outline li { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 12px; margin: 10px 0; }
+.outline .route-tools { gap: 2px; }
+.outline button { width: 34px; }
+.editor .outline label { display: flex; cursor: pointer; margin: 0; padding: 8px; }
+.editor .outline input[type=radio] { width: 16px; height: 16px; cursor: pointer; }
+.outline label:has(:checked) span { color: var(--green); font-weight: 600; }
+.outline input[name=chapter] { font-size: 14px; }
 @media (max-width: 960px) {
   .courses { grid-template-columns: minmax(0, 1fr); }
   .reader { grid-template-columns: 194px minmax(0, 1fr); gap: 20px; }
@@ -409,6 +430,9 @@ footer button { padding: 8px 10px; border-radius: 6px; font-size: 14px; }
   .ai-history li span:nth-child(4) { text-align: right; }
 }
 @media (max-width: 490px) {
+  .outline li { grid-template-columns: auto 1fr; gap: 4px; padding: 6px 0; border-top: 1px solid var(--line); }
+  .outline input[name=chapter] { grid-column: span 2; }
+  .outline .route-tools { grid-area: 1 / 2; justify-content: end; }
   nav:has([data-go="ai/"]) { gap: 10px; font-size: 13px; margin: 0 auto; }
   .bar:has([data-go="ai/"]) .brand span { display: none; }
   .bar:has([data-go="ai/"]) .tools { margin-left: 0; }

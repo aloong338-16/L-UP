@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, readFileSync, realpathSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path';
 import { createAI } from './ai.mjs';
+import { generations } from './generation.mjs';
 import { changeRoute, deleteCourse, listCourses, openLibrary, Problem, publish, routeLibrary, routeStudy, save, study, submit } from './library.mjs';
 
 const root = import.meta.dirname;
@@ -15,6 +16,7 @@ const files = new Map([
   ['/publisher.js', ['public/publisher.js', 'text/javascript']],
   ['/routes.js', ['public/routes.js', 'text/javascript']],
   ['/ai.js', ['public/ai.js', 'text/javascript']],
+  ['/generation.js', ['public/generation.js', 'text/javascript']],
   ['/ai-endpoints.js', ['public/ai-endpoints.js', 'text/javascript']],
   ['/style.css', ['public/style.css', 'text/css']],
   ['/lucide.js', ['node_modules/lucide/dist/umd/lucide.min.js', 'text/javascript']],
@@ -107,7 +109,12 @@ export function createApp({ testDir, testing = false, mock } = {}) {
         }
         return res.end(readFileSync(join(root, path)));
       }
-      const aiPath = /^\/api\/ai(?:\/(general|search|policy)(?:\/(test|explain|models))?)?$/.exec(req.url);
+      const jobs = /^\/api\/generations(?:\/([a-f0-9-]{36}))?$/.exec(req.url);
+      if (jobs) {
+        const body = req.method === 'GET' ? undefined : await readJSON(req);
+        return json(200, generations(library(false), req.method, jobs[1], body));
+      }
+      const aiPath = /^\/api\/ai(?:\/(general|search|policy)(?:\/(test|explain|models|outline|chapter))?)?$/.exec(req.url);
       if (aiPath) {
         const body = req.method === 'GET' ? undefined : await readJSON(req);
         ai ??= createAI(library(false), { testing: testDir !== undefined, mock });

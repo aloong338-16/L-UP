@@ -4,11 +4,11 @@ import { aiEndpoints } from './ai-endpoints.js';
 const names = { general: '通用 AI', search: '搜索 AI' };
 const dialog = document.querySelector('#ai-dialog');
 const storage = row => row.persist ? 'Windows 用户加密' : '进程暂存';
-const blocked = (data, role) => !data.roles[role]?.ready ?
+export const blocked = (data, role) => !data.roles[role]?.ready ?
   `请先配置${names[role]}${data.roles[role] ? '的密钥' : ''}` :
   !data.enabled ? '已关闭 AI 调用' : data.used >= data.daily ? '今日调用已达上限' : '';
 
-function modal(title, content, action, run) {
+export function modal(title, content, action, run) {
   dialog.innerHTML = `<form autocomplete="off">
     <div class="dialog-bar"><h2 id="ai-title">${title}</h2>
       <button type="button" data-dismiss aria-label="关闭" title="关闭">${icon('x')}</button></div>
@@ -173,7 +173,7 @@ function editPolicy(data, done) {
   modal('调用与限额', `
     <label class="stage-break"><input name="enabled" type="checkbox" ${data.enabled ? 'checked' : ''}>允许 AI 调用</label>
     <label>每日上限（次）<input name="daily" required type="number" min="0" max="1000" value="${data.daily}"></label>
-    <small>两个角色合计。拉取列表、测试模型、讲解各计 1 次，失败或超时也计次。设为 0 即暂停。更改设置不清空已用次数。</small>`,
+    <small>两个角色合计。拉取列表、测试模型、讲解、生成大纲或章节各计 1 次，失败或超时也计次。设为 0 即暂停。更改设置不清空已用次数。</small>`,
   '保存限额', async form => {
     const saved = await request('/api/ai/policy', { revision: data.revision,
       enabled: form.elements.enabled.checked, daily: form.elements.daily.valueAsNumber });
@@ -259,7 +259,7 @@ function roleSection(data, role) {
 
 function history(events) {
   const status = { ok: '成功', failed: '失败', unknown: '结果未知' };
-  const actions = { models: '拉取模型', test: '测试连接', explain: '讲解' };
+  const actions = { models: '拉取模型', test: '测试连接', explain: '讲解', outline: '生成大纲', chapter: '生成章节' };
   return events.length ? `<ul>${events.map(event => `<li>
     <time>${new Date(event.started).toLocaleString('zh-CN', { hour12: false })}</time>
     <span>${names[event.role]} · ${actions[event.action]}</span>
@@ -284,7 +284,7 @@ export function renderAI(page, data, notice = '') {
         <div class="heading"><strong>${data.enabled ? '已允许调用' : '已关闭调用'}</strong><small>今日已用</small></div>
         <div class="meter"><span>两角色共享</span><b>${data.used} <small>/ ${data.daily} 次</small></b></div>
         <progress aria-label="今日调用" max="${data.daily || 1}" value="${data.used}"></progress>
-        <small>本机零点重置。拉取模型、测试连接、讲解各计 1 次，失败或超时也计次。这是本地请求上限，不是服务商余额。</small>
+        <small>本机零点重置。拉取模型、测试连接、讲解、生成大纲或章节各计 1 次，失败或超时也计次。这是本地请求上限，不是服务商余额。</small>
       </section>
     </div>
     <section class="ai-history"><div class="heading"><h2>最近调用</h2><small>最多 10 条</small></div>

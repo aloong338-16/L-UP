@@ -1,7 +1,15 @@
-import { setup } from './helpers.mjs';
+import { prepareGeneration, setup } from './helpers.mjs';
 import { readFileSync } from 'node:fs';
 
 const app = await setup();
+if (process.argv.includes('--generate')) {
+  try {
+    await prepareGeneration(app.origin);
+  } catch (error) {
+    await app.cleanup();
+    throw error;
+  }
+}
 const fixture = process.argv.includes('--routes') ? 'routes' :
   process.argv.includes('--assessment') || process.argv.includes('--ai') ? 'assessment' : null;
 if (fixture) {
