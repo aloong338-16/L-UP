@@ -1,11 +1,18 @@
 import { prepareGeneration, setup } from './helpers.mjs';
 import { readFileSync } from 'node:fs';
+import { createInterface } from 'node:readline';
 import { client, generate, seedAssessment, seedPractice } from './transfer-fixture.mjs';
 import { webFixture } from './web-fixture.mjs';
 import { prepareWebCourse, simulateWebCourse } from './web-course-fixture.mjs';
 
 const web = process.argv.includes('--web');
 const webCourse = process.argv.includes('--web-course');
+const code = process.argv.includes('--code');
+const background = process.argv.includes('--timed');
+const lifetimeMinutes = 30;
+if (code && process.argv.slice(2).some(arg => !['--code', '--timed'].includes(arg))) {
+  throw new Error('编程练习验收入口不与其他预览模式合用');
+}
 if ((web || webCourse) && process.argv.some(arg => ![web ? '--web' : '--web-course', '--timed'].includes(arg) && arg.startsWith('--'))) {
   throw new Error('联网取材验收入口不与其他预览模式合用');
 }
@@ -33,7 +40,7 @@ if (webCourse || process.argv.some(arg => ['--generate', '--custom', '--pdf'].in
     throw error;
   }
 }
-const fixture = process.argv.includes('--routes') ? 'routes' :
+const fixture = code ? 'code' : process.argv.includes('--routes') ? 'routes' :
   process.argv.includes('--assessment') || process.argv.includes('--ai') ? 'assessment' : null;
 if (fixture) {
   try {
@@ -47,7 +54,29 @@ if (fixture) {
     throw error;
   }
 }
-if (webCourse) {
+let commands;
+let restarting;
+let stopping;
+if (code) {
+  console.log(`L-UP 临时编程练习验收库：${app.origin}/`);
+  if (!background) {
+    console.log('等页面显示已保存，输入 r 并回车重启服务（保留本库和地址），输入 q 并回车退出并清理。');
+    commands = createInterface({ input: process.stdin, terminal: false });
+    commands.on('line', async line => {
+      if (line.trim() === 'q') return stop();
+      if (line.trim() !== 'r' || restarting || stopping) return;
+      restarting = app.restart();
+      try {
+        await restarting;
+        console.log(`服务已重启，请刷新原页面：${app.origin}/`);
+      } catch {
+        console.error('重启失败，请检查端口是否被占用。');
+      } finally {
+        restarting = null;
+      }
+    });
+  }
+} else if (webCourse) {
   console.log(`L-UP 临时联网资料课验收库：${app.origin}/#generate/`);
   console.log('已配置模拟搜索与普通通用 AI，所有请求只使用合成数据，不需部署 SearXNG。');
 } else if (web) {
@@ -58,13 +87,24 @@ if (webCourse) {
   console.log(`L-UP 临时验收库 B（空库，无 AI 配置）：${second.origin}/`);
   console.log('A 的模拟调用初始 2 次，B 为 0 次；离线包流程不应增加两库计次。');
 } else console.log(`L-UP 临时验收库：${app.origin}/`);
-console.log('仅使用合成数据，按 Ctrl+C 停止并清理。');
+console.log(`仅使用合成数据，${lifetimeMinutes} 分钟后自动停止并清理，也可按 Ctrl+C 提前退出。`);
 
-async function stop() {
+async function cleanup() {
   clearTimeout(timer);
+  if (commands) {
+    commands.close();
+    process.stdin.destroy();
+  }
+  await restarting?.catch(() => {});
   await Promise.all([app.cleanup(), second?.cleanup()]);
 }
 
-// Limit the lifetime of a background preview without affecting interactive runs.
-const timer = process.argv.includes('--timed') ? setTimeout(stop, 2 * 60 * 60 * 1000) : null;
+function stop() {
+  return stopping ??= cleanup();
+}
+
+const timer = setTimeout(() => {
+  console.log('临时预览已到期，正在关闭并清理。');
+  return stop();
+}, lifetimeMinutes * 60 * 1000);
 process.once('SIGINT', stop);

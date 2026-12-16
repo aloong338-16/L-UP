@@ -1,0 +1,51 @@
+[
+  {
+    "course": "c-practice",
+    "version": "c-practice-1",
+    "title": "C 语言小练习",
+    "category": "合成编程课",
+    "lessons": [
+      {
+        "id": "larger",
+        "title": "比较两个整数",
+        "text": "函数可以根据条件返回不同的值。先比较两个整数，再决定返回哪一个。两个数相等时，返回其中任意一个即可。",
+        "exercise": {
+          "id": "compare",
+          "type": "code",
+          "language": "c",
+          "prompt": "写一个函数 int larger(int a, int b)，返回两个整数中较大的那个。"
+        }
+      },
+      {
+        "id": "positive",
+        "title": "统计正数",
+        "text": "从下标 0 开始依次查看数组元素。每遇到一个大于 0 的数，就把计数加一。数组长度为 0 时，结果也是 0。",
+        "exercise": {
+          "id": "count",
+          "type": "code",
+          "language": "c",
+          "prompt": "写一个函数 int count_positive(const int a[], int n)，统计前 n 个元素中正数的个数。"
+        }
+      }
+    ]
+  },
+  {
+    "course": "reading",
+    "version": "reading-1",
+    "title": "日语短读",
+    "category": "合成语言课",
+    "lessons": [
+      {
+        "id": "greeting",
+        "title": "早晨的问候",
+        "text": "早上见面时，可以说「おはようございます」。",
+        "exercise": {
+          "id": "compare",
+          "prompt": "哪一句是早晨的问候？",
+          "options": ["おはようございます", "こんばんは"],
+          "answer": 0
+        }
+      }
+    ]
+  }
+]

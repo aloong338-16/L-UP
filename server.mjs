@@ -15,6 +15,7 @@ const files = new Map([
   ['/', ['public/index.html', 'text/html']],
   ['/app.js', ['public/app.js', 'text/javascript']],
   ['/shared.js', ['public/shared.js', 'text/javascript']],
+  ['/code-draft.js', ['public/code-draft.js', 'text/javascript']],
   ['/publisher.js', ['public/publisher.js', 'text/javascript']],
   ['/transfer.js', ['public/transfer.js', 'text/javascript']],
   ['/routes.js', ['public/routes.js', 'text/javascript']],
@@ -200,7 +201,8 @@ export function createApp({ testDir, testing = false, mock, webMock } = {}) {
         return json(200, submit(library(isDemo), version, resource.slice('attempts/'.length), body));
       }
       if ((resource === 'progress' || resource?.startsWith('drafts/')) && req.method === 'PUT') {
-        const body = await readJSON(req);
+        // Allow JSON escaping even for a full code draft; other resources keep their existing limits.
+        const body = await readJSON(req, resource.startsWith('drafts/') ? 128 * 1024 : undefined);
         return json(200, save(library(isDemo), version, resource, body));
       }
       throw new Problem(405, '请求方法无效');

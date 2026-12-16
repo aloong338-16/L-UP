@@ -81,15 +81,28 @@
       <label>小节标题<input name="heading" maxlength="100" required></label>
       <label>正文<textarea name="text" rows="4" required maxlength="30000"></textarea></label>
       <details>
-        <summary>示例与单选题（可选）</summary>
+        <summary>示例与练习（可选）</summary>
         <label>示例<textarea name="example" rows="2" maxlength="10000"></textarea></label>
         <label>示例说明<textarea name="note" rows="2" maxlength="3000"></textarea></label>
-        <label>单选题目<input name="prompt" maxlength="1000"></label>
-        <label>选项（每行一项，共 2 至 8 项）<textarea name="options" rows="3"></textarea></label>
-        <label>正确选项
-          <select name="answer"><option value="">不设答案，仅保存草稿</option></select>
+        <label>题型
+          <select name="exerciseType">
+            <option value="choice">单选题</option>
+            <option value="code">编程题（仅保存草稿）</option>
+          </select>
         </label>
-        <label>答题解析（可选）<textarea name="explanation" rows="2" maxlength="3000"></textarea></label>
+        <fieldset class="code-fields" hidden disabled>
+          <label>编程语言
+            <select name="language" required><option value="">请选择</option></select>
+          </label>
+        </fieldset>
+        <label>题目<input name="prompt" maxlength="1000"></label>
+        <fieldset class="choice-fields">
+          <label>选项（每行一项，共 2 至 8 项）<textarea name="options" rows="3"></textarea></label>
+          <label>正确选项
+            <select name="answer"><option value="">不设答案，仅保存草稿</option></select>
+          </label>
+          <label>答题解析（可选）<textarea name="explanation" rows="2" maxlength="3000"></textarea></label>
+        </fieldset>
       </details>
     </fieldset>
   </template>

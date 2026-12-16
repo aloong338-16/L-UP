@@ -122,7 +122,7 @@ function normalizeRecords(lessons, records, portable = true) {
     const { question, choice } = item;
     const lesson = questions.get(question);
     requireValid(lesson && unlocked(lesson.id) && !seen.has(question), '草稿题目重复、不属于本版或尚未解锁');
-    validateStudyValue(lessons, `drafts/${question}`, choice);
+    requireValid(validateStudyValue(lessons, `drafts/${question}`, choice) !== null, '草稿内容为空');
     seen.add(question);
   }
   let progress = records.progress;
@@ -201,6 +201,7 @@ function mergeRecords(lessons, local, incoming, decisions = {}, writer) {
     if (key === 'completed') return value ? '阅读已完成' : '未完成阅读';
     if (key.startsWith('read/')) return value ? '已读' : '未读';
     if (value === null) return '无待提交草稿';
+    if (typeof value === 'string') return value;
     return `${String.fromCharCode(65 + value)} · ${index.questions.get(key.slice(7)).exercise.options[value]}`;
   }
   for (const key of new Set([...Object.keys(local.clocks), ...Object.keys(incoming.clocks)])) {
@@ -249,6 +250,7 @@ function recordSummary(lessons, { progress, drafts, attempts, passes }) {
     offset: progress?.offset, read: progress?.read.length ?? 0, completed: progress?.completed ?? false,
     drafts: drafts.map(({ question, choice }) => {
       const { title, exercise } = lookup.get(question);
+      if (exercise.type === 'code') return { title, code: choice };
       return { title, choice, option: exercise.options[choice] };
     }),
     submissions: attempts.length, passed: passes.map(p => p.stage),

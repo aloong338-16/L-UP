@@ -1,0 +1,9 @@
+{
+  "name": "l-up-c-wasm-probe",
+  "private": true,
+  "dependencies": {
+    "@bjorn3/browser_wasi_shim": "0.4.2",
+    "@live-codes/clang-wasm": "0.3.0",
+    "@wasm-idle/llvm-core": "1.6.0"
+  }
+}

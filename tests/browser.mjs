@@ -10,6 +10,7 @@ import { checkTransfer } from './transfer.browser.mjs';
 import { checkPdf } from './pdf.browser.mjs';
 import { checkWeb } from './web.browser.mjs';
 import { checkWebCourse } from './web-course.browser.mjs';
+import { checkCode } from './code.browser.mjs';
 
 const app = await setup();
 let browser;
@@ -30,7 +31,9 @@ try {
   const saved = () => page.locator('#status', { hasText: '已保存' }).waitFor();
   const capture = async name => {
     assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
-    if (process.env.LUP_SCREENSHOTS) {
+    if (process.env.LUP_SCREENSHOTS === 'm09a') {
+      if (name.startsWith('m09a-')) await page.screenshot({ path: `tmp/m09a/${name}.png`, animations: 'disabled' });
+    } else if (process.env.LUP_SCREENSHOTS) {
       await page.screenshot({ path: `tmp/${['m03a', 'm03b', 'm04', 'm05', 'm05b', 'm06', 'm07', 'm08a', 'm08b'].includes(process.env.LUP_SCREENSHOTS) ? `${process.env.LUP_SCREENSHOTS}/` : ''}${name}.png`, animations: 'disabled' });
     }
   };
@@ -363,7 +366,7 @@ try {
     await click('.lesson-fields:last-child summary');
     await input('prompt', '哪个数更大？');
     await input('options', '2\n1');
-    await page.locator('.lesson-fields:last-child select').selectOption('0');
+    await page.locator('.lesson-fields:last-child [name=answer]').selectOption('0');
     await input('explanation', '2 > 1。<img src=x>');
   }
   await capture('manual');
@@ -580,6 +583,8 @@ try {
   await checkWeb(context, page, capture);
   assert.deepEqual(errors, []);
   await checkWebCourse(context, page, capture);
+  assert.deepEqual(errors, []);
+  await checkCode(context, page, capture);
   assert.deepEqual(errors, []);
 } finally {
   await browser?.close();

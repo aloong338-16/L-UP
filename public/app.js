@@ -1,5 +1,6 @@
 import { openPublisher } from './publisher.js';
 import { escape, icon, request } from './shared.js';
+import { codeDraftError, codeLanguages, codeLimit } from './code-draft.js';
 import { renderRoutes } from './routes.js';
 import { renderAI, explainLesson } from './ai.js';
 import { renderGeneration } from './generation.js';
@@ -257,6 +258,54 @@ function grading(exercise, choice, history) {
   </div>` : ''}`;
 }
 
+function renderExercise(exercise, refs) {
+  if (!exercise) return '';
+  const value = session.drafts[exercise.id].value;
+  if (exercise.type === 'code') {
+    const { label, filename } = codeLanguages[exercise.language];
+    return `<section data-point="exercise">
+      <h3>编程练习 <small id="draft">${value ? '草稿 · 未提交' : '仅保存草稿'}</small></h3>
+      <p id="code-prompt">${escape(exercise.prompt)}</p>
+      <div class="code-editor">
+        <div class="caption"><label for="code">${icon('code-xml')}${label} 代码</label><span id="code-size"></span></div>
+        <textarea id="code" rows="10" wrap="off" spellcheck="false" autocomplete="off"
+          autocorrect="off" autocapitalize="off" aria-describedby="code-prompt"></textarea>
+      </div>
+      <div class="code-environment">
+        <small>隔离运行未启用</small>
+        <details>
+          <summary>环境安装指南</summary>
+          <p><strong>编辑器</strong>：已有编辑器无需再装。也可按系统下载并安装
+            <a href="https://code.visualstudio.com/download" target="_blank" rel="noreferrer">VS Code</a>、
+            <a href="https://www.trae.cn/" target="_blank" rel="noreferrer">Trae</a> 或
+            <a href="https://cursor.com/download" target="_blank" rel="noreferrer">Cursor</a>${exercise.language === 'python' ? '。' : `；
+            Windows 的 C/C++ 练习也可用 <a href="https://github.com/Embarcadero/Dev-Cpp/releases" target="_blank" rel="noreferrer">Dev-C++</a>。`}
+            可将草稿复制到 <code>${filename}</code> 编辑，再粘贴回来。</p>
+          <p><strong>网页运行</strong>：目前尚未开放，安装编辑器或编译器不会开启运行。</p>
+        </details>
+      </div>
+    </section>`;
+  }
+  const history = session.attempts.filter(a => a.question === exercise.id);
+  const hint = value !== null ? '草稿 · 未提交' : history.length ? '已提交' : '单选题';
+  return `<section data-point="exercise">
+    <h3>${exercise.graded ? '阶段考核' : '随堂练习'} <small id="draft">${hint}</small></h3>
+    <fieldset><legend>${escape(exercise.prompt)}</legend>
+      ${exercise.options.map((option, i) => `<label><input type="radio" name="answer" value="${i}" ${value === i ? 'checked' : ''}>
+        <span>${letter(i)}</span>${escape(option)}</label>`).join('')}
+    </fieldset>
+    ${exercise.graded ? grading(exercise, value, history) : '<small>本题未设标准答案，仅保存草稿</small>'}
+    ${refs ? webCitations(refs.exercise, refs) : ''}
+  </section>`;
+}
+
+function updateCodeSize(value) {
+  const size = page.querySelector('#code-size');
+  const length = [...value].length;
+  size.textContent = `${length} / ${codeLimit}`;
+  size.classList.toggle('over-limit', length > codeLimit);
+}
+
 function renderStudy() {
   const { id, lessons, current, drafts, progress } = session;
   const { read, completed } = progress.value;
@@ -264,11 +313,8 @@ function renderStudy() {
   const index = lessons.indexOf(current);
   const { exercise } = current;
   const refs = current.webRefs;
-  const choice = exercise && drafts[exercise.id].value;
   const stage = session.stages.find(s => s.lessons.includes(current.id));
   const passed = stage?.passed && stage === session.stages.at(-1);
-  const history = session.attempts.filter(a => a.question === exercise?.id);
-  const hint = choice !== null ? '草稿 · 未提交' : history.length ? '已提交' : '单选题';
   const returnTo = routeId ? `routes/${routeId}` : 'library';
   const returnLabel = routeId ? '返回学习路线' : '返回课程库';
   document.title = `${current.title} · ${course.title} · L-UP`;
@@ -296,15 +342,7 @@ function renderStudy() {
         ${webCitedText(current.text, refs?.paragraphs, refs)}</section>
       ${current.example ? `<section data-point="example"><h3>示例</h3>${webCitedText(current.example, refs?.example, refs, 'pre')}
         ${current.note ? webCitedText(current.note, refs?.summary, refs) : ''}</section>` : ''}
-      ${exercise ? `<section data-point="exercise">
-        <h3>${exercise.graded ? '阶段考核' : '随堂练习'} <small id="draft">${hint}</small></h3>
-        <fieldset><legend>${escape(exercise.prompt)}</legend>
-          ${exercise.options.map((option, i) => `<label><input type="radio" name="answer" value="${i}" ${choice === i ? 'checked' : ''}>
-            <span>${letter(i)}</span>${escape(option)}</label>`).join('')}
-        </fieldset>
-        ${exercise.graded ? grading(exercise, choice, history) : '<small>本题未设标准答案，仅保存草稿</small>'}
-        ${refs ? webCitations(refs.exercise, refs) : ''}
-      </section>` : ''}
+      ${renderExercise(exercise, refs)}
       ${renderPdfSources(current.pdfRefs, session.pdfSource)}
       ${renderWebSources(refs, session.webExcerpts)}
       ${stageStatus(stage)}
@@ -320,6 +358,12 @@ function renderStudy() {
       </div>` : ''}
     </article>
   </div>`;
+  if (exercise?.type === 'code') {
+    const editor = page.querySelector('#code');
+    // Assign as text, including any leading newline or literal closing tag.
+    editor.value = drafts[exercise.id].value ?? '';
+    updateCodeSize(editor.value);
+  }
   const selected = page.querySelector('.chapters .selected');
   const aside = page.querySelector('aside');
   if (aside.scrollHeight > aside.clientHeight) {
@@ -339,6 +383,10 @@ function updateStatus() {
 
 function change(key, value) {
   const s = session;
+  if (s.error?.invalid && s.error.key === key) {
+    s.error = null;
+    alertBox.hidden = true;
+  }
   s.resources.get(key).value = value;
   s.dirty.add(key);
   clearTimeout(s.timer);
@@ -371,6 +419,7 @@ function describe(s, key, value) {
     return `${lesson.title} · ${point}（位置 ${value.offset}），已读：${read.join('、') || '无'}${value.completed ? ' · 阅读已完成' : ''}`;
   }
   const { exercise } = s.lessons.find(item => item.exercise && `drafts/${item.exercise.id}` === key);
+  if (exercise.type === 'code') return `${exercise.prompt}\n${value || '无待交草稿'}`;
   return `${exercise.prompt} ${value === null ? '已提交，无待交草稿' : exercise.options[value]}`;
 }
 
@@ -378,6 +427,12 @@ function showFailure(s) {
   const { key, current } = s.error;
   if (s.error.gone) {
     alertBox.innerHTML = '课程版本已删除或记录已更新，本页修改无法保存。<button data-resolve="discard">放弃本页修改并返回课程库</button>';
+    alertBox.hidden = false;
+    return;
+  }
+  if (s.error.invalid) {
+    const lesson = s.lessons.find(item => item.exercise && `drafts/${item.exercise.id}` === key);
+    alertBox.textContent = `「${lesson.title}」未保存：${s.error.invalid}。修改后将自动重试。`;
     alertBox.hidden = false;
     return;
   }
@@ -396,6 +451,12 @@ async function writePending(s) {
     const key = s.dirty.values().next().value;
     const state = s.resources.get(key);
     const { revision, value } = state;
+    const invalid = typeof value === 'string' && codeDraftError(value);
+    if (invalid) {
+      s.error = { key, invalid };
+      showFailure(s);
+      return false;
+    }
     try {
       const saved = await request(s.url + key, { revision, value, published: s.published });
       state.revision = saved.revision;
@@ -633,14 +694,24 @@ document.addEventListener('click', event => {
   }
 });
 
-page.addEventListener('change', event => {
-  if (event.target.name !== 'answer' || switching) return;
-  change(`drafts/${session.current.exercise.id}`, Number(event.target.value));
-  if (session.progress.value.point !== 'exercise') position({ point: 'exercise' });
-  document.querySelector('#draft').textContent = '草稿 · 未提交';
+function editDraft(value) {
+  change(`drafts/${session.current.exercise.id}`, value);
+  position({ point: 'exercise' });
+  document.querySelector('#draft').textContent = value === '' ? '仅保存草稿' : '草稿 · 未提交';
   const submit = page.querySelector('#submit-answer');
   if (submit) submit.disabled = false;
   if (session.error) showFailure(session);
+}
+
+page.addEventListener('input', event => {
+  if (event.target.id !== 'code' || switching) return;
+  updateCodeSize(event.target.value);
+  editDraft(event.target.value);
+});
+
+page.addEventListener('change', event => {
+  if (event.target.name !== 'answer' || switching) return;
+  editDraft(Number(event.target.value));
 });
 
 function trackPosition() {

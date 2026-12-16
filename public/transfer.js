@@ -64,7 +64,7 @@ export function openPackExport(course, trigger) {
     <small>两种包均含正文、示例、题目、标准答案、解析和考核规则，不含其他版本、路线、AI 配置或对话。</small>
     ${course.pdf ? '<small>PDF 课的引用页号随包导出；不含原 PDF、文件名或摘录快照。生成内容可能转述或复现资料，文件未加密，分享前请核对。</small>' : ''}
     ${course.web ? '<small>引用标题、网址、读取时间和段号随包导出，不含摘录快照。网址可能含查询参数，正文可能转述资料；文件未加密，分享前请核对。</small>' : ''}
-    <p class="pack-warning" hidden>包含个人数据：阅读位置、已读与阅读完成状态、草稿、提交历史和考核通过记录。文件未加密，请谨慎分享。</p>
+    <p class="pack-warning" hidden>包含个人数据：阅读位置、已读与阅读完成状态、草稿（含代码）、提交历史和考核通过记录。文件未加密，请谨慎分享。</p>
   `, '下载离线包', 'download');
   cancel.focus();
   form.onchange = () => {
@@ -95,7 +95,8 @@ function summary(title, data) {
       <dt>草稿</dt><dd>${drafts.length} 道</dd>
       <dt>提交</dt><dd>${submissions} 次${latest ? `<small>最后：${escape(latest.title)} · ${letter(latest.choice)} · ${latest.correct ? '正确' : '错误'} · ${escape(date(latest.submitted))}</small>` : ''}</dd>
       <dt>通过</dt><dd>${passed.length ? `第 ${passed.join('、')} 阶段` : '无'}</dd></dl>
-    ${drafts.length ? `<details><summary>查看草稿选项</summary><ul>${drafts.map(d =>
+    ${drafts.length ? `<details><summary>查看草稿</summary><ul>${drafts.map(d => d.code !== undefined ?
+      `<li>${escape(d.title)} · C 代码<pre><code>${escape(d.code)}</code></pre></li>` :
       `<li>${escape(d.title)} · ${letter(d.choice)} · ${escape(d.option)}</li>`).join('')}</ul></details>` : ''}
   </section>`;
 }

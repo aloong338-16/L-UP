@@ -2,6 +2,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { readFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { trackRecordChange } from './learning-sync.mjs';
+import { codeDraftError, codeLanguages } from './public/code-draft.js';
 import { pdfLimits, pdfPage, pdfSections } from './public/pdf-scope.js';
 import { excerptId, sourceId, webLimits, webParagraphs } from './public/web-scope.js';
 
@@ -134,9 +135,17 @@ export function validateCourse(item, path, versions) {
     }
     if (lesson.webRefs !== undefined) validateWebRefs(lesson, `${at} 网页引用`);
     if (q === undefined) continue;
-    fields(q, `${at} 单选题`, ['id', 'prompt', 'options', 'answer', 'explanation']);
+    const code = q?.type === 'code';
+    fields(q, `${at} 练习`, code ? ['id', 'prompt', 'type', 'language'] :
+      ['id', 'prompt', 'options', 'answer', 'explanation']);
     identifier(q.id, `${at}.exercise.id`, questions);
     text(q.prompt, `${at}.exercise.prompt`, 1000);
+    if (code) {
+      if (typeof q.language !== 'string' || !Object.hasOwn(codeLanguages, q.language)) {
+        invalid(`${at}.exercise.language`, `编程题语言须为 ${Object.keys(codeLanguages).join('、')} 之一`);
+      }
+      continue;
+    }
     if (!Array.isArray(q.options) || q.options.length < 2 || q.options.length > 8) {
       invalid(`${at}.exercise.options`, '需要 2 至 8 个选项');
     }
@@ -487,6 +496,11 @@ export function validateStudyValue(lessons, resource, value) {
   if (resource !== 'progress') {
     const lesson = lessons.find(item => item.exercise && `drafts/${item.exercise.id}` === resource);
     if (!lesson) throw new Problem(404, '题目不属于此课程版本');
+    if (lesson.exercise.type === 'code') {
+      const error = codeDraftError(value);
+      if (error) throw new Problem(400, error);
+      return value === '' ? null : value;
+    }
     if (!Number.isInteger(value) || value < 0 || value >= lesson.exercise.options.length) {
       throw new Problem(400, '选项无效');
     }

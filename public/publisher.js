@@ -1,3 +1,5 @@
+import { codeLanguages } from './code-draft.js';
+
 const dialog = document.querySelector('#publisher');
 const form = dialog.querySelector('form');
 const manual = form.querySelector('#manual-fields');
@@ -20,6 +22,16 @@ function numberLessons() {
 
 const choices = options => options.value.trim().split('\n').map(s => s.trim());
 
+lessons.addEventListener('change', event => {
+  if (event.target.name !== 'exerciseType') return;
+  const lesson = event.target.closest('.lesson-fields');
+  const choiceFields = lesson.querySelector('.choice-fields');
+  const codeFields = lesson.querySelector('.code-fields');
+  const isCode = event.target.value === 'code';
+  choiceFields.hidden = choiceFields.disabled = lesson.elements.prompt.required = isCode;
+  codeFields.hidden = codeFields.disabled = !isCode;
+});
+
 lessons.addEventListener('input', event => {
   if (event.target.name !== 'options') return;
   const { answer, options } = event.target.closest('.lesson-fields').elements;
@@ -30,7 +42,10 @@ lessons.addEventListener('input', event => {
 });
 
 function appendLesson() {
-  lessons.append(document.querySelector('#lesson-template').content.cloneNode(true));
+  const item = document.querySelector('#lesson-template').content.cloneNode(true);
+  const language = item.querySelector('[name=language]');
+  for (const [id, { label }] of Object.entries(codeLanguages)) language.add(new Option(label, id));
+  lessons.append(item);
   numberLessons();
   lucide.createIcons();
 }
@@ -60,16 +75,22 @@ function courseData() {
     title: title.value.trim(), category: category.value.trim() || undefined,
     course: course.value, version: version.value,
     lessons: [...lessons.children].map((item, i) => {
-      const { heading, text, example, note, prompt, options, answer, explanation, newStage } = item.elements;
+      const { heading, text, example, note, exerciseType, language, prompt, options, answer, explanation, newStage } = item.elements;
+      const question = { id: `q-${i + 1}`, prompt: prompt.value.trim() };
+      let exercise;
+      if (exerciseType.value === 'code') {
+        exercise = { ...question, type: 'code', language: language.value };
+      } else if (prompt.value || options.value || explanation.value) {
+        exercise = {
+          ...question, options: choices(options),
+          answer: answer.value === '' ? undefined : Number(answer.value),
+          explanation: explanation.value || undefined
+        };
+      }
       return {
         id: `lesson-${i + 1}`, title: heading.value.trim(), text: text.value,
         newStage: newStage.checked || undefined,
-        example: example.value || undefined, note: note.value || undefined,
-        exercise: prompt.value || options.value || explanation.value ? {
-          id: `q-${i + 1}`, prompt: prompt.value.trim(), options: choices(options),
-          answer: answer.value === '' ? undefined : Number(answer.value),
-          explanation: explanation.value || undefined
-        } : undefined
+        example: example.value || undefined, note: note.value || undefined, exercise
       };
     })
   };
