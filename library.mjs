@@ -30,6 +30,22 @@ function invalid(path, message) {
   throw new Problem(400, `${path}：${message}`);
 }
 
+function validateCodeCases(cases, path) {
+  fields(cases, path, ['samples', 'hidden']);
+  for (const [name, limit] of [['samples', 3], ['hidden', 5]]) {
+    if (!Array.isArray(cases[name]) || cases[name].length < 1 || cases[name].length > limit)
+      invalid(`${path}.${name}`, `需要 1 至 ${limit} 组用例`);
+    for (const [i, item] of cases[name].entries()) {
+      const at = `${path}.${name}[${i}]`;
+      fields(item, at, ['input', 'output']);
+      for (const value of [item.input, item.output]) {
+        if (typeof value !== 'string' || !value.isWellFormed() || value.includes('\0') || Buffer.byteLength(value) > 2048)
+          invalid(at, '输入和预期输出均须为不超过 2 KiB 的有效文本');
+      }
+    }
+  }
+}
+
 export function fields(value, path, allowed) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) invalid(path, '需要 JSON 对象');
   if (Object.keys(value).some(key => !allowed.includes(key))) invalid(path, '含有不支持的字段');
@@ -136,13 +152,17 @@ export function validateCourse(item, path, versions) {
     if (lesson.webRefs !== undefined) validateWebRefs(lesson, `${at} 网页引用`);
     if (q === undefined) continue;
     const code = q?.type === 'code';
-    fields(q, `${at} 练习`, code ? ['id', 'prompt', 'type', 'language'] :
+    fields(q, `${at} 练习`, code ? ['id', 'prompt', 'type', 'language', 'cases'] :
       ['id', 'prompt', 'options', 'answer', 'explanation']);
     identifier(q.id, `${at}.exercise.id`, questions);
     text(q.prompt, `${at}.exercise.prompt`, 1000);
     if (code) {
       if (typeof q.language !== 'string' || !Object.hasOwn(codeLanguages, q.language)) {
         invalid(`${at}.exercise.language`, `编程题语言须为 ${Object.keys(codeLanguages).join('、')} 之一`);
+      }
+      if (q.cases !== undefined) {
+        if (q.language !== 'c') invalid(`${at}.exercise.cases`, '当前仅 C 编程题支持判题用例');
+        validateCodeCases(q.cases, `${at}.exercise.cases`);
       }
       continue;
     }
@@ -463,6 +483,10 @@ export function study(db, version) {
   const visible = lessons.map(lesson => {
     if (locked.has(lesson.id)) return { id: lesson.id, title: lesson.title, locked: true };
     const q = lesson.exercise;
+    if (q?.type === 'code' && q.cases) {
+      const { cases, ...exercise } = q;
+      return { ...lesson, exercise: { ...exercise, samples: cases.samples } };
+    }
     if (q?.answer === undefined) return lesson;
     const { answer, explanation, ...exercise } = q;
     if (tried.has(q.id)) exercise.explanation = explanation;
@@ -490,6 +514,20 @@ function checkUnlocked(db, version, lessons, ids) {
   if (stages.slice(count + 1).some(stage => stage.lessons.some(id => ids.includes(id)))) {
     throw new Problem(403, '请先通过上一阶段考核');
   }
+}
+
+export function codeSnapshot(db, version, question, stamp, revision) {
+  const { lessons, published } = versionFor(db, version);
+  if (stamp !== published) throw new Problem(410, '课程版本已变化，请重新打开');
+  const lesson = lessons.find(item => item.exercise?.id === question);
+  if (!lesson) throw new Problem(404, '题目不属于此课程版本');
+  checkUnlocked(db, version, lessons, [lesson.id]);
+  const { type, language, cases } = lesson.exercise;
+  if (type !== 'code' || language !== 'c' || !cases) throw new Problem(400, '此题不支持隔离运行');
+  const draft = readState(db, version, `drafts/${question}`);
+  if (draft.revision !== revision) throw new Problem(409, '草稿已变化，请核对后重试');
+  if (!draft.value?.trim()) throw new Problem(400, '请先保存非空的 C 代码');
+  return { code: draft.value, cases };
 }
 
 export function validateStudyValue(lessons, resource, value) {

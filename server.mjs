@@ -6,6 +6,8 @@ import { createAI } from './ai.mjs';
 import { createWeb } from './web.mjs';
 import { generations } from './generation.mjs';
 import { courseTransfer, packLimit } from './transfer.mjs';
+import { createCodePractice } from './code-practice.mjs';
+import { openCWasmCandidate } from './runner/c-wasm-runner.mjs';
 import { changeRoute, deleteCourse, listCourses, openLibrary, Problem, publish, routeLibrary, routeStudy, save, study, submit } from './library.mjs';
 
 const root = import.meta.dirname;
@@ -89,11 +91,12 @@ async function readJSON(req, limit = 16384) {
   }
 }
 
-export function createApp({ testDir, testing = false, mock, webMock } = {}) {
+export function createApp({ testDir, testing = false, mock, webMock, codeRunner } = {}) {
   if (testing && !testDir) throw new Error('请指定独立临时测试目录');
   const paths = pathsFor(testDir);
   const libraries = new Map();
   const transfer = courseTransfer();
+  const code = createCodePractice(codeRunner);
   let ai;
   let web;
   function library(isDemo) {
@@ -179,12 +182,27 @@ export function createApp({ testDir, testing = false, mock, webMock } = {}) {
       if (routes) {
         const [, id, version] = routes;
         if (req.method === 'GET' && !id) return json(200, routeLibrary(library(false)));
-        if (req.method === 'GET' && version) return json(200, routeStudy(library(false), id, version));
+        if (req.method === 'GET' && version) return json(200, code.study(routeStudy(library(false), id, version)));
         if (!version && (id ? ['PUT', 'DELETE'].includes(req.method) : req.method === 'POST')) {
           const body = await readJSON(req, 32768);
           return json(id ? 200 : 201, changeRoute(library(false), id, body, req.method));
         }
         throw new Problem(405, '请求方法无效');
+      }
+      const practice = /^\/api\/versions\/([\w-]{1,64})\/code\/([\w-]{1,64})\/(sample|judge)$/.exec(req.url);
+      if (req.method === 'POST' && practice) {
+        const body = await readJSON(req, 4096);
+        const controller = new AbortController();
+        const disconnect = () => controller.abort();
+        res.once('close', disconnect);
+        try {
+          if (res.destroyed) disconnect();
+          const result = await code.execute(library(false), ...practice.slice(1), body, controller.signal);
+          if (!res.destroyed) return json(200, result);
+          return;
+        } finally {
+          res.off('close', disconnect);
+        }
       }
       const match = /^\/api(\/demo)?\/(courses|versions\/([\w-]+)\/(study|progress|drafts\/[\w-]+|attempts\/[\w-]+))$/.exec(req.url);
       if (!match) throw new Problem(404, '找不到资源');
@@ -194,7 +212,8 @@ export function createApp({ testDir, testing = false, mock, webMock } = {}) {
         return json(200, listCourses(library(isDemo)));
       }
       if (resource === 'study' && req.method === 'GET') {
-        return json(200, study(library(isDemo), version));
+        const data = study(library(isDemo), version);
+        return json(200, isDemo ? data : code.study(data));
       }
       if (resource?.startsWith('attempts/') && req.method === 'POST') {
         const body = await readJSON(req);
@@ -207,6 +226,7 @@ export function createApp({ testDir, testing = false, mock, webMock } = {}) {
       }
       throw new Problem(405, '请求方法无效');
     } catch (error) {
+      if (res.destroyed) return;
       if (error instanceof Problem) json(error.status, { message: error.message, current: error.current });
       else json(500, { message: '本地服务读写失败，请检查存储空间或目录权限' });
     }
@@ -218,7 +238,7 @@ export function createApp({ testDir, testing = false, mock, webMock } = {}) {
 }
 
 if (import.meta.main) {
-  const server = createApp();
+  const server = createApp({ codeRunner: openCWasmCandidate(root) });
   const port = Number(process.env.PORT || 4310);
   server.once('error', error => {
     if (error.code === 'EADDRINUSE') {

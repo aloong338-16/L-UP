@@ -298,6 +298,15 @@ label:hover { border-color: var(--green); }
 .code-environment summary { width: fit-content; font-size: 14px; color: var(--green); cursor: pointer; }
 .code-environment p { font-size: 14px; line-height: 1.65; white-space: normal; }
 .code-environment a { color: var(--green); }
+.code-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 14px; }
+.code-actions button, .code-actions select { min-height: 38px; padding: 6px 10px; font-size: 14px; }
+.code-actions .code-sample-run, .code-actions select { border: 1px solid var(--line); border-radius: 6px; }
+.code-actions select { background: var(--paper); color: var(--ink); }
+.code-sample-spec { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-top: 14px; }
+.code-sample-spec pre, #code-result pre { margin: 4px 0 10px; padding: 8px 12px; max-height: 240px; overflow: auto; }
+.code-sample-spec small, #code-result small, .code-empty { color: var(--muted); }
+#code-result:not(:empty) { border-top: 1px solid var(--line); padding-top: 10px; margin-top: 6px; }
+#code-result strong { display: block; margin-bottom: 6px; }
 #code-size { font-variant-numeric: tabular-nums; }
 #code-size.over-limit { color: var(--danger); }
 #code {

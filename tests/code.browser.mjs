@@ -32,6 +32,13 @@ export async function checkCode(context, page, capture) {
     await open(version);
     assert.equal(await editor.inputValue(), '');
     assert.equal(await page.locator('#submit-answer, .assessment, .feedback, .history').count(), 0);
+    const tabSample = 'if (a) {\nreturn 1;\n}';
+    await editor.fill(tabSample);
+    await editor.evaluate(element => element.setSelectionRange(9, 9));
+    await editor.press('Tab');
+    assert.equal(await editor.inputValue(), 'if (a) {\n    return 1;\n}');
+    await editor.press('Shift+Tab');
+    assert.equal(await editor.inputValue(), tabSample);
     const partial = '\nint larger(int a, int b) {\n\t// 先比较两个数\n    if (a > b) {\n        ';
     await editor.fill(partial);
     await open(reading.version);

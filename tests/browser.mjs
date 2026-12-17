@@ -11,6 +11,7 @@ import { checkPdf } from './pdf.browser.mjs';
 import { checkWeb } from './web.browser.mjs';
 import { checkWebCourse } from './web-course.browser.mjs';
 import { checkCode } from './code.browser.mjs';
+import { checkCodePractice } from './code-practice.browser.mjs';
 
 const app = await setup();
 let browser;
@@ -585,6 +586,8 @@ try {
   await checkWebCourse(context, page, capture);
   assert.deepEqual(errors, []);
   await checkCode(context, page, capture);
+  assert.deepEqual(errors, []);
+  await checkCodePractice(context, page, capture);
   assert.deepEqual(errors, []);
 } finally {
   await browser?.close();

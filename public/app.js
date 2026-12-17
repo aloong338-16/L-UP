@@ -263,6 +263,7 @@ function renderExercise(exercise, refs) {
   const value = session.drafts[exercise.id].value;
   if (exercise.type === 'code') {
     const { label, filename } = codeLanguages[exercise.language];
+    const runnable = Boolean(session.codeAvailable && exercise.samples?.length);
     return `<section data-point="exercise">
       <h3>编程练习 <small id="draft">${value ? '草稿 · 未提交' : '仅保存草稿'}</small></h3>
       <p id="code-prompt">${escape(exercise.prompt)}</p>
@@ -271,8 +272,16 @@ function renderExercise(exercise, refs) {
         <textarea id="code" rows="10" wrap="off" spellcheck="false" autocomplete="off"
           autocorrect="off" autocapitalize="off" aria-describedby="code-prompt"></textarea>
       </div>
-      <div class="code-environment">
-        <small>隔离运行未启用</small>
+      ${runnable ? `<div class="code-actions">
+        <select id="code-sample" aria-label="公开样例">
+          ${exercise.samples.map((_, i) => `<option value="${i}">公开样例 ${i + 1}</option>`).join('')}
+        </select>
+        <button class="code-sample-run" id="code-run">${icon('play')}运行样例</button>
+        <button class="primary" id="code-judge">${icon('list-checks')}判题</button>
+      </div>
+      <div id="sample-spec" class="code-sample-spec"></div>
+      <div id="code-result" aria-live="polite"></div>` : `<div class="code-environment">
+        <small>${exercise.samples ? '隔离运行不可用' : '隔离运行未启用'}</small>
         <details>
           <summary>环境安装指南</summary>
           <p><strong>编辑器</strong>：已有编辑器无需再装。也可按系统下载并安装
@@ -283,7 +292,7 @@ function renderExercise(exercise, refs) {
             可将草稿复制到 <code>${filename}</code> 编辑，再粘贴回来。</p>
           <p><strong>网页运行</strong>：目前尚未开放，安装编辑器或编译器不会开启运行。</p>
         </details>
-      </div>
+      </div>`}
     </section>`;
   }
   const history = session.attempts.filter(a => a.question === exercise.id);
@@ -297,6 +306,65 @@ function renderExercise(exercise, refs) {
     ${exercise.graded ? grading(exercise, value, history) : '<small>本题未设标准答案，仅保存草稿</small>'}
     ${refs ? webCitations(refs.exercise, refs) : ''}
   </section>`;
+}
+
+const codeLimits = {
+  timeout: '超出时间上限', 'output-limit': '超出输出上限', 'artifact-limit': '编译产物过大',
+  'program-fault': '程序异常结束', 'capability-denied': '程序请求了不允许的能力'
+};
+const codeText = value => value === '' ? '<span class="code-empty">（空）</span>' : escape(value);
+
+function updateCodeControls() {
+  const select = page.querySelector('#code-sample');
+  if (!select) return;
+  const s = session;
+  const q = s.current.exercise;
+  const state = s.codeAction;
+  const here = state?.question === q.id;
+  const blocked = state?.pending || !s.drafts[q.id].value?.trim();
+  select.disabled = Boolean(here && state.pending);
+  page.querySelector('#code-run').disabled = Boolean(blocked);
+  page.querySelector('#code-judge').disabled = Boolean(blocked);
+  const sample = q.samples[Number(select.value)];
+  page.querySelector('#sample-spec').innerHTML = `<div><small>样例输入</small><pre>${codeText(sample.input)}</pre></div>
+    <div><small>预期输出</small><pre>${codeText(sample.output)}</pre></div>`;
+  const result = here && (state.pending || state.value === s.drafts[q.id].value) &&
+    (state.mode === 'judge' || state.sample === Number(select.value)) ? state.result : null;
+  const box = page.querySelector('#code-result');
+  box.innerHTML = !result ? '' :
+    result.kind === 'pending' ? '<strong>正在运行…</strong>' :
+    result.kind === 'error' ? `<strong>${escape(result.message)}</strong>` :
+    result.kind === 'compile-error' ? `<strong>编译错误</strong><pre>${codeText(result.diagnostics)}</pre>` :
+    result.kind === 'compile-limit' ? `<strong>编译未完成：${escape(codeLimits[result.reason])}</strong>` :
+    result.kind === 'judge' ? `<strong>判题结果：${result.passed ? '通过' : '未通过'}</strong>` :
+    result.reason ? `<strong>样例运行失败：${escape(codeLimits[result.reason])}</strong>` :
+    `<strong>样例输出${result.exitCode === 0 ? '' : `（退出码 ${escape(result.exitCode)}）`}</strong><pre>${codeText(result.stdout)}</pre>
+      ${result.stderr ? `<small>标准错误</small><pre>${codeText(result.stderr)}</pre>` : ''}`;
+}
+
+async function runCode(mode) {
+  const s = session;
+  const question = s.current.exercise;
+  const draft = s.drafts[question.id];
+  if (!s.codeAvailable || !question.samples || s.codeAction?.pending || !draft.value?.trim()) return;
+  const sample = Number(page.querySelector('#code-sample').value);
+  const state = { question: question.id, mode, sample, pending: true, result: { kind: 'pending' } };
+  s.codeAction = state;
+  updateCodeControls();
+  try {
+    if (!(await flush(s)) || session !== s || s.current.exercise !== question || !draft.value?.trim()) {
+      state.result = null;
+      return;
+    }
+    state.value = draft.value;
+    const body = { published: s.published, revision: draft.revision, ...(mode === 'sample' && { sample }) };
+    state.result = await request(`${s.url}code/${question.id}/${mode}`, body, 'POST', 35000);
+  } catch (error) {
+    state.result = { kind: 'error', message: error.status ? error.message : '无法取得运行结果，请重试' };
+  } finally {
+    state.pending = false;
+    if (session === s) updateCodeControls();
+  }
 }
 
 function updateCodeSize(value) {
@@ -363,6 +431,9 @@ function renderStudy() {
     // Assign as text, including any leading newline or literal closing tag.
     editor.value = drafts[exercise.id].value ?? '';
     updateCodeSize(editor.value);
+    if (session.codeAction?.question === exercise.id && session.codeAction.mode === 'sample' && page.querySelector('#code-sample'))
+      page.querySelector('#code-sample').value = String(session.codeAction.sample);
+    updateCodeControls();
   }
   const selected = page.querySelector('.chapters .selected');
   const aside = page.querySelector('aside');
@@ -668,6 +739,7 @@ document.addEventListener('click', event => {
     source.scrollIntoView({ block: 'nearest' });
   }
   else if (button.id === 'submit-answer') submitAnswer();
+  else if (button.id === 'code-run' || button.id === 'code-judge') runCode(button.id === 'code-run' ? 'sample' : 'judge');
   else if (button.id === 'explain') explainLesson(session.current.text, navigate);
   else if (button.id === 'save') {
     if (session.error) return showFailure(session);
@@ -703,13 +775,49 @@ function editDraft(value) {
   if (session.error) showFailure(session);
 }
 
+function editCodeIndent(event) {
+  if (event.target.id !== 'code' || switching || event.key !== 'Tab') return;
+  event.preventDefault();
+  const editor = event.target;
+  const { value } = editor;
+  const start = editor.selectionStart;
+  const end = editor.selectionEnd;
+  const indent = '    ';
+  if (start === end) {
+    if (!event.shiftKey) {
+      editor.setRangeText(indent, start, end, 'end');
+    } else {
+      const lineStart = value.lastIndexOf('\n', start - 1) + 1;
+      const prefix = value.slice(lineStart, start);
+      const spaces = prefix.match(/ {1,4}$/)?.[0].length ?? 0;
+      const remove = prefix.endsWith('\t') ? 1 : spaces;
+      if (remove) editor.setRangeText('', start - remove, start, 'end');
+    }
+  } else {
+    const blockStart = value.lastIndexOf('\n', start - 1) + 1;
+    const blockEnd = value.indexOf('\n', end) === -1 ? value.length : value.indexOf('\n', end);
+    const lines = value.slice(blockStart, blockEnd).split('\n');
+    const changed = event.shiftKey
+      ? lines.map(line => line.startsWith('\t') ? line.slice(1) :
+        line.slice(Math.min(line.match(/^ */)?.[0].length ?? 0, indent.length)))
+      : lines.map(line => indent + line);
+    editor.setRangeText(changed.join('\n'), blockStart, blockEnd, 'select');
+  }
+  editor.dispatchEvent(new Event('input', { bubbles: true }));
+}
+
+page.addEventListener('keydown', editCodeIndent);
+
 page.addEventListener('input', event => {
   if (event.target.id !== 'code' || switching) return;
   updateCodeSize(event.target.value);
   editDraft(event.target.value);
+  if (!session.codeAction?.pending) session.codeAction = null;
+  updateCodeControls();
 });
 
 page.addEventListener('change', event => {
+  if (event.target.id === 'code-sample') return updateCodeControls();
   if (event.target.name !== 'answer' || switching) return;
   editDraft(Number(event.target.value));
 });

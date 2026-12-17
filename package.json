@@ -2,14 +2,21 @@
   "name": "l-up",
   "private": true,
   "type": "module",
-  "engines": { "node": ">=24" },
+  "engines": {
+    "node": ">=24"
+  },
   "scripts": {
     "start": "node server.mjs",
     "preview": "node tests/preview.mjs",
     "test": "node --test tests/*.test.mjs",
-    "test:browser": "node tests/browser.mjs"
+    "test:browser": "node tests/browser.mjs",
+    "test:runner": "node tests/build-windows-job-launcher.mjs && node tests/windows-job-launcher-probe.mjs && node tests/wasm-runner-probe.mjs --windows-job && node tests/offline-candidate-probe.mjs",
+    "package:runner-candidate": "node tests/package-windows-candidate.mjs"
   },
   "dependencies": {
+    "@bjorn3/browser_wasi_shim": "0.4.2",
+    "@live-codes/clang-wasm": "0.3.0",
+    "@wasm-idle/llvm-core": "1.6.0",
     "lucide": "0.577.0",
     "parse5": "8.0.0",
     "pdfjs-dist": "6.5.438"

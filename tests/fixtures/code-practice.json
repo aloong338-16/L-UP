@@ -1,0 +1,40 @@
+{
+  "course": "c-stdio",
+  "version": "c-stdio-1",
+  "title": "C 输入输出 · 合成验收课",
+  "category": "合成编程课",
+  "lessons": [
+    {
+      "id": "larger",
+      "title": "比较两个整数",
+      "text": "从标准输入读入两个整数，用一行输出较大的值。若相等，输出该值。",
+      "exercise": {
+        "id": "compare",
+        "type": "code",
+        "language": "c",
+        "prompt": "编写完整 C 程序，用 scanf 读取两个整数，用 printf 输出较大的数并换行。",
+        "cases": {
+          "samples": [
+            { "input": "2 5\n", "output": "5\n" },
+            { "input": "7 3\n", "output": "7\n" }
+          ],
+          "hidden": [
+            { "input": "-2 -5\n", "output": "-2\n" },
+            { "input": "0 0\n", "output": "0\n" }
+          ]
+        }
+      }
+    },
+    {
+      "id": "draft",
+      "title": "函数草稿",
+      "text": "本节只练习定义函数。此题没有运行用例。",
+      "exercise": {
+        "id": "draft",
+        "type": "code",
+        "language": "c",
+        "prompt": "写一个函数，接收两个整数并返回较大的值。"
+      }
+    }
+  ]
+}
