@@ -10,7 +10,8 @@ import { createCodePractice } from './code-practice.mjs';
 import { openCWasmCandidate } from './runner/c-wasm-runner.mjs';
 import {
   changeRoute, deleteCourse, listCourses, notesExport, openLibrary, organize, Problem, publish, removeBookmark,
-  reviewItems, routeLibrary, routeStudy, save, saveNote, setBookmark, study, submit, deleteNote
+  reviewDue, reviewHistory, reviewItems, routeLibrary, routeStudy, save, saveNote, setBookmark, study, submit,
+  submitReview, deleteNote
 } from './library.mjs';
 
 const root = import.meta.dirname;
@@ -201,6 +202,17 @@ export function createApp({ testDir, testing = false, mock, webMock, codeRunner 
       }
       if (req.method === 'GET' && req.url === '/api/organize') {
         return json(200, organize(library(false)));
+      }
+      if (req.method === 'GET' && req.url === '/api/review/due') {
+        return json(200, reviewDue(library(false)));
+      }
+      if (req.method === 'GET' && req.url === '/api/review/history') {
+        return json(200, reviewHistory(library(false)));
+      }
+      const review = /^\/api\/review\/([\w-]{1,64})\/([\w-]{1,64})$/.exec(req.url);
+      if (req.method === 'POST' && review) {
+        const body = await readJSON(req, 16 * 1024);
+        return json(200, submitReview(library(false), review[1], review[2], body));
       }
       if (req.method === 'GET' && req.url === '/api/review') {
         return json(200, reviewItems(library(false)));

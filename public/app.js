@@ -23,6 +23,7 @@ let view = 'home';
 let routeId;
 let session;
 let organizeData;
+let reviewData;
 let switching = false;
 let retry;
 let dark = localStorage.getItem('theme') === 'dark';
@@ -40,6 +41,7 @@ function renderHeader() {
       <button data-go="library" class="${view === 'library' || view === 'generate' || (session && !routeId) ? 'active' : ''}">${icon('library-big')}课程库</button>
       ${demo ? '' : `<button data-go="routes/${routeId ?? ''}" class="${view === 'routes' || routeId ? 'active' : ''}">${icon('route')}学习路线</button>`}
       ${demo ? '' : `<button data-go="organize" class="${view === 'organize' ? 'active' : ''}">${icon('notebook-tabs')}学习整理</button>`}
+      ${demo ? '' : `<button data-go="review" class="${view === 'review' ? 'active' : ''}">${icon('rotate-ccw')}复习</button>`}
       ${demo ? '' : `<button data-go="ai/" class="${view === 'ai' || view === 'web-settings' ? 'active' : ''}">${icon('settings-2')}AI 设置</button>`}
     </nav>
     <div class="tools">
@@ -737,6 +739,77 @@ function renderOrganize(data) {
   lucide.createIcons();
 }
 
+function reviewPhaseLabel(phase) {
+  return phase === 'delayed' ? '延迟回忆' : '首次掌握';
+}
+
+function reviewCardHtml(item) {
+  return `<article class="review-card" data-review-card="${escape(item.version)}:${escape(item.question)}"
+      data-review-version="${escape(item.version)}" data-review-question="${escape(item.question)}"
+      data-review-published="${item.published}">
+    <div class="heading sub"><div><strong>${escape(item.title)} · ${escape(item.lessonTitle)}</strong>
+      <small>${item.reviews ? reviewPhaseLabel(item.phase) : '首次复习'} · ${item.reviews} 次复习</small></div>
+      <span>${escape(item.question)}</span></div>
+    <p class="review-prompt">${escape(item.prompt)}</p>
+    <fieldset class="review-options">
+      <legend>先独立选择答案</legend>
+      ${item.options.map((option, index) => `<label><input type="radio" name="review-${escape(item.version)}-${escape(item.question)}" value="${index}">
+        <span>${escape(option)}</span></label>`).join('')}
+    </fieldset>
+    <button class="primary" data-review-submit>${icon('send')}提交回忆</button>
+    <div class="review-result" data-review-result hidden></div>
+  </article>`;
+}
+
+function renderReview(data) {
+  reviewData = data;
+  document.title = '复习与评估 · L-UP';
+  const cards = data.length ? `<div class="review-list">${data.map(reviewCardHtml).join('')}</div>` :
+    `<section class="empty review-empty"><div class="shelf" aria-hidden="true">${icon('calendar-check')}</div>
+      <h2>现在没有到期复习</h2><p>新的复习卡会在题目解锁后出现，完成一次复习后按结果安排下一次时间。</p>
+      <button class="secondary" data-go="library">${icon('library-big')}回课程库</button></section>`;
+  page.innerHTML = `<section id="review">
+    <div class="heading"><div><h1>复习与评估</h1>
+      <p class="page-lead">${data.length ? `有 ${data.length} 个知识点到期，先作答再查看答案。` : '复习结果只保存在本机学习库。'}</p></div>
+      ${data.length ? `<span class="review-count">${data.length} 个到期</span>` : ''}</div>
+    ${cards}
+  </section>`;
+  lucide.createIcons();
+}
+
+async function submitReviewCard(button) {
+  const card = button.closest('[data-review-card]');
+  const selected = card?.querySelector('input[type=radio]:checked');
+  if (!card || !selected) {
+    alertBox.textContent = '请先独立选择一个答案。';
+    alertBox.hidden = false;
+    return;
+  }
+  button.disabled = true;
+  const version = card.dataset.reviewVersion;
+  const question = card.dataset.reviewQuestion;
+  try {
+    const result = await request(`/api/review/${version}/${question}`, {
+      published: Number(card.dataset.reviewPublished), choice: Number(selected.value)
+    }, 'POST');
+    card.querySelector('fieldset').disabled = true;
+    button.hidden = true;
+    const resultBox = card.querySelector('[data-review-result]');
+    resultBox.innerHTML = `<strong>${icon(result.correct ? 'circle-check' : 'circle-x')}
+      ${result.correct ? '回答正确' : '回答错误'} · 本次${reviewPhaseLabel(result.phase)}</strong>
+      <p>正确答案：${escape(result.options[result.answer])}</p>
+      ${result.explanation ? `<p>${escape(result.explanation)}</p>` : '<p>这道题没有附加解析。</p>'}
+      <small>下一次复习：${escape(new Date(result.due).toLocaleString('zh-CN', { hour12: false }))} ·
+        ${result.nextPhase === 'delayed' ? '进入延迟回忆' : '继续首次掌握'}</small>`;
+    resultBox.hidden = false;
+    lucide.createIcons();
+  } catch (error) {
+    button.disabled = false;
+    alertBox.textContent = error.status ? error.message : '复习结果暂时无法保存，请重试。';
+    alertBox.hidden = false;
+  }
+}
+
 function noteDialog(note = null, point = null) {
   const dialog = document.querySelector('#note-dialog');
   const title = dialog.querySelector('#note-title');
@@ -1116,6 +1189,7 @@ async function navigate(target, nextDemo = demo, notice = '', makeup = false, an
     const ai = generation || (!nextDemo && target === 'ai/') ? await request('/api/ai') : null;
     const web = !nextDemo && ['web/', 'web/settings'].includes(target) ? await request('/api/web') : null;
     const organizePage = !nextDemo && target === 'organize' ? await request('/api/organize') : null;
+    const reviewPage = !nextDemo && target === 'review' ? await request('/api/review/due') : null;
     const jobWeb = jobs && jobs.some(item => item.id === generation[1] && item.web && !item.version && !item.busy) ?
       await request('/api/web') : null;
     const catalog = path && !path[2] ? await request('/api/routes') : null;
@@ -1130,7 +1204,7 @@ async function navigate(target, nextDemo = demo, notice = '', makeup = false, an
     routeId = catalog ? (catalog.routes.find(r => r.id === path[1]) ?? catalog.routes[0])?.id : path?.[1];
     view = course ? 'study' : catalog ? 'routes' : generation ? 'generate' : ai ? 'ai' :
       web ? (target === 'web/settings' ? 'web-settings' : 'web') :
-        organizePage ? 'organize' : target === 'library' ? 'library' : 'home';
+        organizePage ? 'organize' : reviewPage ? 'review' : target === 'library' ? 'library' : 'home';
     session = course ? newSession(course.id, data) : null;
     if (session) session.ai = studyAI;
     if (session && anchor) {
@@ -1157,6 +1231,7 @@ async function navigate(target, nextDemo = demo, notice = '', makeup = false, an
     else if (ai) renderAI(page, ai);
     else if (web) renderWeb(page, web, view === 'web-settings', notice);
     else if (organizePage) renderOrganize(organizePage);
+    else if (reviewPage) renderReview(reviewPage);
     else renderLibrary(notice);
     lucide.createIcons();
     if (session && anchor) await flush(session);
@@ -1255,6 +1330,7 @@ document.addEventListener('click', event => {
     else if (command === 'ordered') document.execCommand('insertOrderedList');
   }
   else if (button.hasAttribute('data-export-notes')) exportNotes(button);
+  else if (button.hasAttribute('data-review-submit')) submitReviewCard(button);
   else if (button.dataset.openAnchor) {
     openAnchor(button.dataset.openAnchor, button.dataset.anchorLesson, button.dataset.anchorPoint);
   } else if (button.dataset.editNote) {

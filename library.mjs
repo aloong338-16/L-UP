@@ -312,6 +312,29 @@ export function openLibrary(file, demo) {
           PRIMARY KEY (version, lesson, point)
         );
         CREATE INDEX IF NOT EXISTS bookmark_version ON bookmark(version, created);
+        CREATE TABLE IF NOT EXISTS review_card (
+          version TEXT NOT NULL REFERENCES course_version(id) ON DELETE CASCADE,
+          question TEXT NOT NULL,
+          phase TEXT NOT NULL,
+          first_mastered INTEGER,
+          last_reviewed INTEGER,
+          interval INTEGER NOT NULL,
+          due INTEGER NOT NULL,
+          reviews INTEGER NOT NULL,
+          PRIMARY KEY (version, question)
+        );
+        CREATE INDEX IF NOT EXISTS review_due ON review_card(due, version);
+        CREATE TABLE IF NOT EXISTS review_attempt (
+          version TEXT NOT NULL REFERENCES course_version(id) ON DELETE CASCADE,
+          question TEXT NOT NULL,
+          choice INTEGER NOT NULL,
+          correct INTEGER NOT NULL,
+          phase TEXT NOT NULL,
+          reviewed INTEGER NOT NULL,
+          interval INTEGER NOT NULL,
+          due INTEGER NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS review_attempt_version ON review_attempt(version, reviewed);
       `);
       const attemptColumns = new Set(db.prepare('PRAGMA table_info(attempt)').all().map(column => column.name));
       if (!attemptColumns.has('event')) db.exec('ALTER TABLE attempt ADD COLUMN event TEXT; ALTER TABLE attempt ADD COLUMN sequence INTEGER');
@@ -352,7 +375,9 @@ export function listCourses(db, courseId = null) {
     SELECT v.id, v.course, v.title, v.category, v.symbol, v.lessons,
       (SELECT coalesce(sum(revision), 0) FROM state WHERE version=v.id) +
       (SELECT coalesce(sum(revision), 0) FROM note WHERE version=v.id) +
-      (SELECT count(*) FROM bookmark WHERE version=v.id) AS changes,
+      (SELECT count(*) FROM bookmark WHERE version=v.id) +
+      (SELECT coalesce(sum(reviews), 0) FROM review_card WHERE version=v.id) +
+      (SELECT count(*) FROM review_attempt WHERE version=v.id) AS changes,
       (SELECT count(*) FROM attempt WHERE version=v.id) AS submissions,
       (SELECT json_group_array(stage) FROM pass_record WHERE version=v.id AND rule=?) AS passes,
       (SELECT json_group_array(r.title) FROM route_step s JOIN route r ON r.id=s.route
@@ -401,6 +426,8 @@ export function deleteCourse(db, course, body) {
     const clearFeedback = db.prepare('DELETE FROM ai_feedback WHERE version=?');
     const clearNotes = db.prepare('DELETE FROM note WHERE version=?');
     const clearBookmarks = db.prepare('DELETE FROM bookmark WHERE version=?');
+    const clearReviewCards = db.prepare('DELETE FROM review_card WHERE version=?');
+    const clearReviewAttempts = db.prepare('DELETE FROM review_attempt WHERE version=?');
     const clearPublication = db.prepare('DELETE FROM publication WHERE version=?');
     const remove = db.prepare('DELETE FROM course_version WHERE course=? AND id=?');
     for (const { id } of selected) {
@@ -410,6 +437,8 @@ export function deleteCourse(db, course, body) {
       clearFeedback.run(id);
       clearNotes.run(id);
       clearBookmarks.run(id);
+      clearReviewCards.run(id);
+      clearReviewAttempts.run(id);
       clearPublication.run(id);
       remove.run(course, id);
     }
@@ -1036,6 +1065,140 @@ export function removeBookmark(db, version, body) {
     db.prepare('DELETE FROM bookmark WHERE version=? AND lesson=? AND point=?')
       .run(version, body.lesson, body.point);
     return { deleted: true };
+  });
+}
+
+const reviewDay = 24 * 60 * 60 * 1000;
+const reviewAgain = 10 * 60 * 1000;
+const reviewMax = 180 * reviewDay;
+
+function reviewMeta(db, version) {
+  const row = db.prepare(`SELECT v.course, v.title, pub.published
+    FROM course_version v JOIN publication pub ON pub.version=v.id WHERE v.id=?`).get(version);
+  if (!row) throw new Problem(404, '找不到课程版本');
+  return { version, ...row };
+}
+
+function reviewUnlockedLessons(db, version, lessons) {
+  const stages = stagesFor(lessons);
+  if (!stages.length) return new Set(lessons.map(lesson => lesson.id));
+  const passed = new Set(db.prepare(`SELECT stage FROM pass_record
+    WHERE version=? AND rule=?`).all(version, rule).map(row => row.stage));
+  const unlocked = new Set();
+  let locked = false;
+  for (const stage of stages) {
+    if (locked) continue;
+    stage.lessons.forEach(id => unlocked.add(id));
+    locked ||= !passed.has(stage.number);
+  }
+  return unlocked;
+}
+
+function reviewPayload(meta, lesson, card, now) {
+  return {
+    version: meta.version, course: meta.course, title: meta.title, published: meta.published,
+    question: lesson.exercise.id, lesson: lesson.id, lessonTitle: lesson.title,
+    prompt: lesson.exercise.prompt, options: lesson.exercise.options,
+    phase: card?.phase ?? 'initial', reviews: card?.reviews ?? 0,
+    firstMastered: card?.first_mastered ?? null, lastReviewed: card?.last_reviewed ?? null,
+    due: card?.due ?? now
+  };
+}
+
+export function reviewDue(db, now = Date.now()) {
+  const rows = db.prepare(`SELECT v.id AS version, v.course, v.title, v.lessons, pub.published
+    FROM course_version v JOIN publication pub ON pub.version=v.id ORDER BY v.rowid`).all();
+  const due = [];
+  for (const row of rows) {
+    const lessons = JSON.parse(row.lessons);
+    const unlocked = reviewUnlockedLessons(db, row.version, lessons);
+    const cards = new Map(db.prepare(`SELECT question, phase, first_mastered, last_reviewed,
+      interval, due, reviews FROM review_card WHERE version=?`).all(row.version)
+      .map(card => [card.question, card]));
+    const meta = { version: row.version, course: row.course, title: row.title, published: row.published };
+    for (const lesson of lessons) {
+      const exercise = lesson.exercise;
+      if (exercise?.answer === undefined || !unlocked.has(lesson.id)) continue;
+      const card = cards.get(exercise.id);
+      if ((card?.due ?? now) > now) continue;
+      due.push(reviewPayload(meta, lesson, card, now));
+    }
+  }
+  return due.sort((a, b) => a.due - b.due || a.title.localeCompare(b.title) ||
+    a.lessonTitle.localeCompare(b.lessonTitle) || a.question.localeCompare(b.question));
+}
+
+export function reviewHistory(db) {
+  return db.prepare(`SELECT r.rowid, r.version, r.question, r.choice, r.correct, r.phase,
+      r.reviewed, r.interval, r.due, v.course, v.title, v.lessons
+    FROM review_attempt r JOIN course_version v ON v.id=r.version
+    ORDER BY r.reviewed DESC, r.rowid DESC`).all().map(row => {
+    const lessons = JSON.parse(row.lessons);
+    const lesson = lessons.find(item => item.exercise?.id === row.question);
+    const exercise = lesson?.exercise;
+    const { lessons: ignored, ...item } = row;
+    return {
+      ...item, correct: Boolean(item.correct), lesson: lesson?.id ?? null,
+      lessonTitle: lesson?.title ?? '已删除小节', prompt: exercise?.prompt ?? '',
+      ...(exercise?.options && { options: exercise.options }),
+      ...(exercise?.answer !== undefined && { answer: exercise.answer }),
+    };
+  });
+}
+
+export function submitReview(db, version, question, body) {
+  fields(body, '复习作答', ['published', 'choice']);
+  if (!Number.isSafeInteger(body.published) || body.published < 1) {
+    invalid('复习作答.published', '缺少有效课程版本标识');
+  }
+  if (!Number.isInteger(body.choice)) invalid('复习作答.choice', '选项无效');
+  return transaction(db, () => {
+    const { lessons, published } = requirePublished(db, version, body.published);
+    const lesson = lessons.find(item => item.exercise?.id === question);
+    const exercise = lesson?.exercise;
+    if (!lesson || exercise?.answer === undefined || exercise.type === 'open' || exercise.type === 'code') {
+      throw new Problem(400, '此题不支持复习');
+    }
+    if (body.choice < 0 || body.choice >= exercise.options.length) {
+      throw new Problem(400, '选项无效');
+    }
+    checkUnlocked(db, version, lessons, [lesson.id]);
+    const now = Date.now();
+    const card = db.prepare(`SELECT phase, first_mastered, last_reviewed, interval, due, reviews
+      FROM review_card WHERE version=? AND question=?`).get(version, question);
+    if (card && card.due > now) throw new Problem(409, '该知识点尚未到复习时间');
+    const phase = card?.phase === 'delayed' ? 'delayed' : 'initial';
+    const correct = body.choice === exercise.answer;
+    const nextPhase = correct && phase === 'initial' ? 'delayed' : phase;
+    const firstMastered = card?.first_mastered ?? (correct ? now : null);
+    const interval = correct
+      ? phase === 'initial' ? reviewDay :
+        Math.min(reviewMax, Math.max(reviewDay, card?.interval || reviewDay) * 2)
+      : reviewAgain;
+    const due = now + interval;
+    const reviews = (card?.reviews ?? 0) + 1;
+    db.prepare(`INSERT INTO review_attempt
+      (version, question, choice, correct, phase, reviewed, interval, due)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?)`)
+      .run(version, question, body.choice, Number(correct), phase, now, interval, due);
+    db.prepare(`INSERT INTO review_card
+      (version, question, phase, first_mastered, last_reviewed, interval, due, reviews)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(version, question) DO UPDATE SET
+        phase=excluded.phase, first_mastered=excluded.first_mastered,
+        last_reviewed=excluded.last_reviewed, interval=excluded.interval,
+        due=excluded.due, reviews=excluded.reviews`)
+      .run(version, question, nextPhase, firstMastered, now, interval, due, reviews);
+    const meta = reviewMeta(db, version);
+    return {
+      ...reviewPayload(meta, lesson, {
+        phase: nextPhase, first_mastered: firstMastered, last_reviewed: now,
+        interval, due, reviews
+      }, now),
+      reviewed: now, phase, nextPhase, choice: body.choice, correct,
+      answer: exercise.answer, explanation: exercise.explanation ?? null,
+      interval, due, firstMastered
+    };
   });
 }
 

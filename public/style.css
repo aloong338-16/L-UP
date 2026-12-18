@@ -327,6 +327,27 @@ article h3 small { color: var(--green); font-weight: 400; margin-left: 10px; }
 .organize-actions button, .organize-list > button { flex: none; min-height: 34px; padding: 5px 9px; font-size: 13px; }
 .organize-empty { color: var(--muted); font-size: 14px; }
 .history-table { min-width: 0; max-width: 100%; overflow-x: auto; }
+#review { margin: 26px 0 40px; }
+#review .heading { justify-content: space-between; }
+.review-count { color: var(--muted); font-size: 14px; }
+.review-list { display: grid; gap: 22px; }
+.review-card { border-top: 1px solid var(--line); padding-top: 16px; }
+.review-card .heading { margin-bottom: 10px; }
+.review-card .heading strong, .review-card .heading small { display: block; }
+.review-card .heading small { color: var(--muted); margin-top: 4px; }
+.review-card .heading span { color: var(--muted); font-size: 12px; }
+.review-prompt { font-size: 17px; font-weight: 600; margin: 14px 0; }
+.review-options { display: grid; gap: 7px; margin: 0 0 14px; padding: 0; border: 0; }
+.review-options legend { color: var(--muted); font-size: 13px; margin-bottom: 4px; }
+.review-options label { display: flex; align-items: center; gap: 10px; padding: 9px 12px; border: 1px solid var(--line); border-radius: 6px; cursor: pointer; }
+.review-options label:has(:checked) { border-color: var(--green); background: var(--mint); }
+.review-options input { flex: none; width: 16px; height: 16px; }
+.review-result { border-left: 3px solid var(--green); background: var(--mint); padding: 12px 14px; margin-top: 14px; }
+.review-result strong { display: block; }
+.review-result p { margin: 8px 0 0; white-space: pre-wrap; }
+.review-result small { display: block; margin-top: 10px; color: var(--muted); }
+.review-empty p { color: var(--muted); max-width: 560px; margin: 0 auto 18px; }
+.review-card button[hidden] { display: none; }
 .history-row { display: grid; min-width: 0; grid-template-columns: minmax(150px, 1fr) 58px minmax(180px, 2fr) 155px auto; gap: 12px; align-items: center; border-top: 1px solid var(--line); padding: 10px 0; font-size: 14px; }
 .history-row time { color: var(--muted); font-size: 12px; }
 .history-row button { min-height: 32px; padding: 4px 8px; font-size: 13px; }
