@@ -290,6 +290,28 @@ export function openLibrary(file, demo) {
           PRIMARY KEY (version, question, fingerprint)
         );
         CREATE INDEX IF NOT EXISTS ai_feedback_version ON ai_feedback(version, question, created);
+        CREATE TABLE IF NOT EXISTS note (
+          id TEXT PRIMARY KEY,
+          version TEXT NOT NULL REFERENCES course_version(id) ON DELETE CASCADE,
+          lesson TEXT NOT NULL,
+          point TEXT NOT NULL,
+          quote TEXT NOT NULL,
+          body TEXT NOT NULL,
+          content TEXT,
+          revision INTEGER NOT NULL,
+          created INTEGER NOT NULL,
+          updated INTEGER NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS note_version ON note(version, updated);
+        CREATE TABLE IF NOT EXISTS bookmark (
+          version TEXT NOT NULL REFERENCES course_version(id) ON DELETE CASCADE,
+          lesson TEXT NOT NULL,
+          point TEXT NOT NULL,
+          quote TEXT NOT NULL,
+          created INTEGER NOT NULL,
+          PRIMARY KEY (version, lesson, point)
+        );
+        CREATE INDEX IF NOT EXISTS bookmark_version ON bookmark(version, created);
       `);
       const attemptColumns = new Set(db.prepare('PRAGMA table_info(attempt)').all().map(column => column.name));
       if (!attemptColumns.has('event')) db.exec('ALTER TABLE attempt ADD COLUMN event TEXT; ALTER TABLE attempt ADD COLUMN sequence INTEGER');
@@ -301,6 +323,9 @@ export function openLibrary(file, demo) {
       }
       if (!db.prepare("SELECT 1 FROM pragma_table_info('generation_job') WHERE name='web'").get()) {
         db.exec('ALTER TABLE generation_job ADD COLUMN web TEXT');
+      }
+      if (!db.prepare("SELECT 1 FROM pragma_table_info('note') WHERE name='content'").get()) {
+        db.exec('ALTER TABLE note ADD COLUMN content TEXT');
       }
       if (!db.prepare('SELECT 1 FROM record_replica WHERE id=1').get()) {
         db.prepare('INSERT INTO record_replica VALUES (1, ?)').run(randomUUID());
@@ -325,7 +350,9 @@ export function openLibrary(file, demo) {
 export function listCourses(db, courseId = null) {
   return db.prepare(`
     SELECT v.id, v.course, v.title, v.category, v.symbol, v.lessons,
-      (SELECT coalesce(sum(revision), 0) FROM state WHERE version=v.id) AS changes,
+      (SELECT coalesce(sum(revision), 0) FROM state WHERE version=v.id) +
+      (SELECT coalesce(sum(revision), 0) FROM note WHERE version=v.id) +
+      (SELECT count(*) FROM bookmark WHERE version=v.id) AS changes,
       (SELECT count(*) FROM attempt WHERE version=v.id) AS submissions,
       (SELECT json_group_array(stage) FROM pass_record WHERE version=v.id AND rule=?) AS passes,
       (SELECT json_group_array(r.title) FROM route_step s JOIN route r ON r.id=s.route
@@ -372,6 +399,8 @@ export function deleteCourse(db, course, body) {
     const clearAttempts = db.prepare('DELETE FROM attempt WHERE version=?');
     const clearState = db.prepare('DELETE FROM state WHERE version=?');
     const clearFeedback = db.prepare('DELETE FROM ai_feedback WHERE version=?');
+    const clearNotes = db.prepare('DELETE FROM note WHERE version=?');
+    const clearBookmarks = db.prepare('DELETE FROM bookmark WHERE version=?');
     const clearPublication = db.prepare('DELETE FROM publication WHERE version=?');
     const remove = db.prepare('DELETE FROM course_version WHERE course=? AND id=?');
     for (const { id } of selected) {
@@ -379,6 +408,8 @@ export function deleteCourse(db, course, body) {
       clearAttempts.run(id);
       clearState.run(id);
       clearFeedback.run(id);
+      clearNotes.run(id);
+      clearBookmarks.run(id);
       clearPublication.run(id);
       remove.run(course, id);
     }
@@ -582,6 +613,201 @@ function readState(db, version, resource) {
   return row ? { revision: row.revision, value: JSON.parse(row.value) } : { revision: 0, value: null };
 }
 
+const studyPoints = new Set(['text', 'example', 'exercise']);
+
+function anchorFor(lessons, lessonId, point, quote) {
+  const lesson = lessons.find(item => item.id === lessonId);
+  if (!lesson || !studyPoints.has(point)) throw new Problem(400, '原文定位无效');
+  const source = point === 'exercise' ? lesson.exercise?.prompt : lesson[point];
+  if (typeof source !== 'string' || !source.trim()) throw new Problem(400, '该小节没有可定位的原文');
+  if (quote !== undefined) {
+    if (typeof quote !== 'string' || !quote.trim() || !quote.isWellFormed() ||
+        quote.includes('\0') || [...quote].length > 240 || !source.includes(quote)) {
+      throw new Problem(400, '原文摘录必须来自所选区域');
+    }
+  }
+  const excerpt = quote ?? [...source].slice(0, 240).join('');
+  return { lesson, point, quote: excerpt, source };
+}
+
+function anchorPayload(lessons, row) {
+  const { lesson, point, quote } = anchorFor(lessons, row.lesson, row.point, row.quote);
+  return { id: row.id, lesson: lesson.id, lessonTitle: lesson.title, point, quote,
+    ...(row.body !== undefined && {
+      body: row.body,
+      content: row.content ? JSON.parse(row.content) : noteDocumentFromText(row.body)
+    }), revision: row.revision,
+    created: row.created, updated: row.updated ?? row.created };
+}
+
+function notesFor(db, version, lessons) {
+  return db.prepare(`SELECT id, lesson, point, quote, body, content, revision, created, updated
+    FROM note WHERE version=? ORDER BY updated DESC, rowid DESC`).all(version)
+    .map(row => anchorPayload(lessons, row));
+}
+
+function bookmarksFor(db, version, lessons) {
+  return db.prepare(`SELECT lesson, point, quote, created
+    FROM bookmark WHERE version=? ORDER BY created DESC, rowid DESC`).all(version)
+    .map(row => anchorPayload(lessons, row));
+}
+
+function attemptsFor(db) {
+  return db.prepare(`SELECT a.rowid, a.version, a.question, a.revision, a.choice, a.correct,
+      a.submitted, a.stage, a.rule, v.course, v.title, v.lessons
+    FROM attempt a JOIN course_version v ON v.id=a.version
+    ORDER BY a.submitted DESC, a.rowid DESC`).all().map(row => {
+      const lessons = JSON.parse(row.lessons);
+      const lesson = lessons.find(item => item.exercise?.id === row.question);
+      const { lessons: ignored, ...item } = row;
+      return { ...item, correct: Boolean(item.correct), lesson: lesson?.id ?? null,
+        lessonTitle: lesson?.title ?? '已删除小节', prompt: lesson?.exercise?.prompt ?? '' };
+    });
+}
+
+function mistakesFor(db) {
+  const attempts = attemptsFor(db);
+  const grouped = new Map();
+  for (const attempt of attempts) {
+    const key = `${attempt.version}\0${attempt.question}`;
+    const current = grouped.get(key) ?? { ...attempt, wrongCount: 0, attempts: [] };
+    current.attempts.push(attempt);
+    if (!attempt.correct) current.wrongCount++;
+    grouped.set(key, current);
+  }
+  return [...grouped.values()].filter(item => item.attempts[0] && !item.attempts[0].correct)
+    .map(({ attempts, ...item }) => ({ ...item, latest: attempts[0] }));
+}
+
+function organizedAnchors(db, courses) {
+  const notes = [];
+  const bookmarks = [];
+  for (const course of courses) {
+    const { lessons } = versionFor(db, course.id);
+    notes.push(...notesFor(db, course.id, lessons).map(item => ({
+      ...item, version: course.id, course: course.course, title: course.title
+    })));
+    bookmarks.push(...bookmarksFor(db, course.id, lessons).map(item => ({
+      ...item, version: course.id, course: course.course, title: course.title
+    })));
+  }
+  return { notes, bookmarks };
+}
+
+export function organize(db) {
+  const courses = listCourses(db);
+  const byVersion = new Map(courses.map(item => [item.id, item]));
+  return { ...organizedAnchors(db, courses), mistakes: mistakesFor(db), submissions: attemptsFor(db).map(item => {
+    const course = byVersion.get(item.version);
+    return { ...item, versionTitle: course?.title ?? item.title };
+  }) };
+}
+
+function htmlEscape(value) {
+  return String(value).replace(/[&<>"']/g, char =>
+    ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]);
+}
+
+function noteInlineHtml(children) {
+  return children.map(child => {
+    let html = htmlEscape(child.text).replace(/\n/g, '<br>');
+    if (child.marks?.includes('highlight')) html = `<mark>${html}</mark>`;
+    if (child.marks?.includes('italic')) html = `<em>${html}</em>`;
+    if (child.marks?.includes('bold')) html = `<strong>${html}</strong>`;
+    return html;
+  }).join('');
+}
+
+function noteDocumentHtml(document) {
+  const { blocks } = document;
+  const output = [];
+  for (let index = 0; index < blocks.length; index++) {
+    const block = blocks[index];
+    if (block.type === 'list-item') {
+      const tag = block.ordered ? 'ol' : 'ul';
+      const items = [];
+      while (index < blocks.length && blocks[index].type === 'list-item' &&
+          blocks[index].ordered === block.ordered) {
+        items.push(`<li>${noteInlineHtml(blocks[index].children)}</li>`);
+        index++;
+      }
+      index--;
+      output.push(`<${tag}>${items.join('')}</${tag}>`);
+    } else if (block.type === 'heading') {
+      output.push(`<h${block.level}>${noteInlineHtml(block.children)}</h${block.level}>`);
+    } else {
+      output.push(`<p>${noteInlineHtml(block.children)}</p>`);
+    }
+  }
+  return output.join('');
+}
+
+export function notesExport(db) {
+  const { notes, bookmarks } = organizedAnchors(db,
+    db.prepare('SELECT id, course, title FROM course_version ORDER BY title, id').all());
+  const groups = new Map();
+  for (const note of notes) {
+    if (!groups.has(note.version)) groups.set(note.version, { title: note.title, version: note.version, lessons: new Map() });
+    const lessons = groups.get(note.version).lessons;
+    if (!lessons.has(note.lesson)) lessons.set(note.lesson, []);
+    lessons.get(note.lesson).push(note);
+  }
+  const pointLabel = point => ({ text: '正文', example: '示例', exercise: '练习' }[point] ?? point);
+  const noteSections = [...groups.values()].map(group => `
+    <section class="course">
+      <h2>${htmlEscape(group.title)}</h2>
+      <p class="version">课程版本：${htmlEscape(group.version)}</p>
+      ${[...group.lessons.values()].map(lesson => `<section class="lesson">
+        <h3>${htmlEscape(lesson[0].lessonTitle)}</h3>
+        ${lesson.map(note => `
+        <article class="note">
+          <p class="meta">原文 · ${htmlEscape(pointLabel(note.point))}</p>
+          <blockquote>${htmlEscape(note.quote)}</blockquote>
+          <div class="note-body">${noteDocumentHtml(note.content)}</div>
+          <p class="meta">更新于 ${htmlEscape(new Date(note.updated).toLocaleString('zh-CN', { hour12: false }))}</p>
+        </article>`).join('')}
+      </section>`).join('')}
+    </section>`).join('');
+  const bookmarkSection = bookmarks.length ? `
+    <section class="bookmarks">
+      <h2>收藏原文</h2>
+      ${bookmarks.map(item => `<article class="bookmark">
+        <h3>${htmlEscape(item.title)} · ${htmlEscape(item.lessonTitle)}</h3>
+        <p class="meta">版本 ${htmlEscape(item.version)} · ${htmlEscape(pointLabel(item.point))}</p>
+        <blockquote>${htmlEscape(item.quote)}</blockquote>
+      </article>`).join('')}
+    </section>` : '';
+  const empty = !notes.length && !bookmarks.length ?
+    '<p class="empty">还没有可导出的笔记或收藏。</p>' : '';
+  return `<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'">
+<title>L-UP 学习笔记</title>
+<style>
+  :root { color-scheme: light; font-family: system-ui, -apple-system, "Segoe UI", sans-serif; color: #19322f; background: #f5f8f6; }
+  body { max-width: 860px; margin: 0 auto; padding: 48px 28px 72px; line-height: 1.75; overflow-wrap: anywhere; background: #fff; }
+  h1 { margin: 0 0 8px; font-size: 32px; letter-spacing: 0; }
+  .generated { color: #667b76; margin: 0 0 36px; font-size: 14px; }
+  .course, .bookmarks { border-top: 2px solid #d8e4df; padding-top: 24px; margin-top: 30px; }
+  h2 { margin: 0; font-size: 24px; letter-spacing: 0; }
+  h3 { margin: 18px 0 8px; font-size: 18px; letter-spacing: 0; }
+  .version, .meta { color: #667b76; font-size: 13px; margin: 2px 0 10px; }
+  .note, .bookmark { margin: 16px 0 24px; }
+  blockquote { margin: 10px 0 16px; padding: 10px 16px; border-left: 4px solid #49a88f; background: #eef8f3; color: #536b65; white-space: pre-wrap; }
+  .note-body { white-space: pre-wrap; }
+  .note-body p { margin: 10px 0; }
+  .note-body h1, .note-body h2, .note-body h3 { margin: 16px 0 8px; }
+  .note-body ul, .note-body ol { margin: 10px 0; padding-left: 26px; }
+  mark { background: #fff0a8; padding: 0 .12em; }
+  .empty { color: #667b76; }
+  @media print { body { max-width: none; padding: 0; } h2, h3, .meta { break-after: avoid; } mark { print-color-adjust: exact; } }
+</style></head><body>
+<h1>L-UP 学习笔记</h1>
+<p class="generated">导出时间：${htmlEscape(new Date().toLocaleString('zh-CN', { hour12: false }))}</p>
+${empty}${noteSections}${bookmarkSection}
+</body></html>`;
+}
+
 export const rule = 'all-correct-v1';
 
 export function stagesFor(lessons) {
@@ -647,9 +873,174 @@ export function study(db, version) {
     FROM ai_feedback WHERE version=? ORDER BY created`).all(version).map(row => ({
       ...row, local: JSON.parse(row.local)
     }));
+  const notes = notesFor(db, version, lessons);
+  const bookmarks = bookmarksFor(db, version, lessons);
+  const mistakes = mistakesFor(db).filter(item => item.version === version);
   return { lessons: visible, published, progress, drafts, selfAssessments, stages, attempts, aiFeedback,
+    notes, bookmarks, mistakes,
     ...(pdfSource && { pdfSource: { name: pdfSource.name, pages: pdfSource.pages.filter(item => cited.has(item.page)) } }),
     ...(webExcerpts && { webExcerpts }) };
+}
+
+function requirePublished(db, version, published) {
+  const { lessons, published: current } = versionFor(db, version);
+  if (!Number.isSafeInteger(published) || published !== current) {
+    throw new Problem(410, '原课程版本已重新导入或学习记录已替换，请重新打开');
+  }
+  return { lessons, published: current };
+}
+
+const noteMarks = new Set(['bold', 'italic', 'highlight']);
+
+function noteDocumentFromText(value) {
+  const lines = value.replace(/\r\n?/g, '\n').split('\n');
+  return {
+    version: 1,
+    blocks: (lines.length > 200 ? [lines.join('\n')] : lines)
+      .map(text => ({ type: 'paragraph', children: [{ text, marks: [] }] }))
+  };
+}
+
+function noteDocument(value, path = '笔记.content') {
+  fields(value, path, ['version', 'blocks']);
+  if (value.version !== 1 || !Array.isArray(value.blocks) || value.blocks.length < 1 || value.blocks.length > 200) {
+    invalid(path, '格式版本或段落数量无效');
+  }
+  let total = 0;
+  const blocks = value.blocks.map((block, index) => {
+    const at = `${path}.blocks[${index}]`;
+    if (!block || typeof block !== 'object' || Array.isArray(block) ||
+        !['paragraph', 'heading', 'list-item'].includes(block.type)) {
+      invalid(at, '段落类型无效');
+    }
+    const allowed = block.type === 'heading' ? ['type', 'level', 'children'] :
+      block.type === 'list-item' ? ['type', 'ordered', 'children'] : ['type', 'children'];
+    fields(block, at, allowed);
+    if (block.type === 'heading' && ![1, 2, 3].includes(block.level)) invalid(`${at}.level`, '标题级别无效');
+    if (block.type === 'list-item' && typeof block.ordered !== 'boolean') invalid(`${at}.ordered`, '列表类型无效');
+    if (!Array.isArray(block.children) || block.children.length < 1 || block.children.length > 100) {
+      invalid(`${at}.children`, '内联内容无效');
+    }
+    const children = block.children.map((child, childIndex) => {
+      const childAt = `${at}.children[${childIndex}]`;
+      fields(child, childAt, ['text', 'marks']);
+      if (typeof child.text !== 'string' || !child.text.isWellFormed() || child.text.includes('\0') ||
+          [...child.text].length > 4000) invalid(`${childAt}.text`, '文本无效');
+      if (child.marks !== undefined &&
+          (!Array.isArray(child.marks) || child.marks.some(mark => !noteMarks.has(mark)))) {
+        invalid(`${childAt}.marks`, '标记无效');
+      }
+      total += [...child.text].length;
+      return { text: child.text, marks: [...new Set(child.marks ?? [])] };
+    });
+    return block.type === 'heading' ? { type: block.type, level: block.level, children } :
+      block.type === 'list-item' ? { type: block.type, ordered: block.ordered, children } :
+        { type: block.type, children };
+  });
+  if (!total || total > 4000 || !blocks.some(block =>
+      block.children.some(child => child.text.trim()))) {
+    invalid(path, '笔记需要有效文本，最多 4000 个字符');
+  }
+  return { version: 1, blocks };
+}
+
+function notePlainText(document) {
+  return document.blocks.map(block => block.children.map(child => child.text).join('')).join('\n');
+}
+
+function noteBody(value) {
+  if (typeof value !== 'string' || !value.isWellFormed() || value.includes('\0') ||
+      !value.trim() || [...value].length > 4000) {
+    throw new Problem(400, '笔记需要有效文本，最多 4000 个字符');
+  }
+  return value;
+}
+
+function noteValue(body) {
+  if (body.content === undefined) return { value: noteBody(body.body), serialized: null };
+  const document = noteDocument(body.content);
+  const value = notePlainText(document);
+  noteBody(value);
+  return { value, serialized: JSON.stringify(document) };
+}
+
+export function saveNote(db, version, body, id = null) {
+  fields(body, '笔记', id ? ['published', 'revision', 'body', 'content'] :
+    ['published', 'lesson', 'point', 'quote', 'body', 'content']);
+  return transaction(db, () => {
+    const { lessons } = requirePublished(db, version, body.published);
+    const now = Date.now();
+    if (id) {
+      const current = db.prepare(`SELECT id, version, lesson, point, quote, body, content, revision, created, updated
+        FROM note WHERE id=? AND version=?`).get(id, version);
+      if (!current) throw new Problem(404, '笔记不存在');
+      if (!Number.isSafeInteger(body.revision) || body.revision !== current.revision) {
+        throw new Problem(409, '笔记已变化，请重新打开后再保存');
+      }
+      checkUnlocked(db, version, lessons, [current.lesson]);
+      const next = noteValue(body);
+      db.prepare('UPDATE note SET body=?, content=?, revision=revision+1, updated=? WHERE id=?')
+        .run(next.value, next.serialized, now, id);
+      return anchorPayload(lessons, {
+        ...current, body: next.value, content: next.serialized,
+        revision: current.revision + 1, updated: now
+      });
+    }
+    const { lesson, point, quote } = anchorFor(lessons, body.lesson, body.point, body.quote);
+    checkUnlocked(db, version, lessons, [lesson.id]);
+    const next = noteValue(body);
+    const noteId = randomUUID();
+    db.prepare(`INSERT INTO note
+      (id, version, lesson, point, quote, body, content, revision, created, updated)
+      VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`)
+      .run(noteId, version, lesson.id, point, quote, next.value, next.serialized, now, now);
+    return anchorPayload(lessons, {
+      id: noteId, lesson: lesson.id, point, quote, body: next.value, content: next.serialized,
+      revision: 1, created: now, updated: now
+    });
+  });
+}
+
+export function deleteNote(db, version, id, body) {
+  fields(body, '删除笔记', ['published', 'revision']);
+  return transaction(db, () => {
+    requirePublished(db, version, body.published);
+    const current = db.prepare('SELECT revision FROM note WHERE id=? AND version=?').get(id, version);
+    if (!current) throw new Problem(404, '笔记不存在');
+    if (current.revision !== body.revision) throw new Problem(409, '笔记已变化，请刷新后再删除');
+    db.prepare('DELETE FROM note WHERE id=? AND version=?').run(id, version);
+    return { deleted: id };
+  });
+}
+
+export function setBookmark(db, version, body) {
+  fields(body, '收藏', ['published', 'lesson', 'point', 'quote']);
+  return transaction(db, () => {
+    const { lessons } = requirePublished(db, version, body.published);
+    const { lesson, point, quote } = anchorFor(lessons, body.lesson, body.point, body.quote);
+    checkUnlocked(db, version, lessons, [lesson.id]);
+    const now = Date.now();
+    db.prepare(`INSERT INTO bookmark (version, lesson, point, quote, created)
+      VALUES (?, ?, ?, ?, ?)
+      ON CONFLICT(version, lesson, point) DO UPDATE SET quote=excluded.quote`)
+      .run(version, lesson.id, point, quote, now);
+    return anchorPayload(lessons, { lesson: lesson.id, point, quote, created: now });
+  });
+}
+
+export function removeBookmark(db, version, body) {
+  fields(body, '取消收藏', ['published', 'lesson', 'point']);
+  return transaction(db, () => {
+    const { lessons } = requirePublished(db, version, body.published);
+    anchorFor(lessons, body.lesson, body.point);
+    db.prepare('DELETE FROM bookmark WHERE version=? AND lesson=? AND point=?')
+      .run(version, body.lesson, body.point);
+    return { deleted: true };
+  });
+}
+
+export function reviewItems(db) {
+  return mistakesFor(db);
 }
 
 function checkUnlocked(db, version, lessons, ids) {

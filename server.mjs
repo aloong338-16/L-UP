@@ -8,7 +8,10 @@ import { generations } from './generation.mjs';
 import { courseTransfer, packLimit } from './transfer.mjs';
 import { createCodePractice } from './code-practice.mjs';
 import { openCWasmCandidate } from './runner/c-wasm-runner.mjs';
-import { changeRoute, deleteCourse, listCourses, openLibrary, Problem, publish, routeLibrary, routeStudy, save, study, submit } from './library.mjs';
+import {
+  changeRoute, deleteCourse, listCourses, notesExport, openLibrary, organize, Problem, publish, removeBookmark,
+  reviewItems, routeLibrary, routeStudy, save, saveNote, setBookmark, study, submit, deleteNote
+} from './library.mjs';
 
 const root = import.meta.dirname;
 const personal = join(process.env.LOCALAPPDATA || join(homedir(), '.local', 'share'), 'L-UP');
@@ -121,6 +124,13 @@ export function createApp({ testDir, testing = false, mock, webMock, codeRunner 
       res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' });
       res.end(JSON.stringify(data));
     }
+    function html(status, data, filename) {
+      res.writeHead(status, {
+        'Content-Type': 'text/html; charset=utf-8',
+        'Content-Disposition': `attachment; filename="${filename}"`
+      });
+      res.end(data);
+    }
     try {
       const host = `127.0.0.1:${req.socket.localPort}`;
       if (req.headers.host !== host || (req.method !== 'GET' && req.headers.origin !== `http://${host}`)) {
@@ -187,6 +197,34 @@ export function createApp({ testDir, testing = false, mock, webMock, codeRunner 
           const body = await readJSON(req, 32768);
           return json(id ? 200 : 201, changeRoute(library(false), id, body, req.method));
         }
+        throw new Problem(405, '请求方法无效');
+      }
+      if (req.method === 'GET' && req.url === '/api/organize') {
+        return json(200, organize(library(false)));
+      }
+      if (req.method === 'GET' && req.url === '/api/review') {
+        return json(200, reviewItems(library(false)));
+      }
+      if (req.method === 'GET' && req.url === '/api/history') {
+        return json(200, organize(library(false)).submissions);
+      }
+      if (req.method === 'GET' && req.url === '/api/notes/export') {
+        return html(200, notesExport(library(false)), 'l-up-notes.html');
+      }
+      const notes = /^\/api\/versions\/([\w-]{1,64})\/notes(?:\/([a-f0-9-]{36}))?$/.exec(req.url);
+      if (notes) {
+        const [, version, id] = notes;
+        const body = req.method === 'GET' ? undefined : await readJSON(req, 128 * 1024);
+        if (req.method === 'POST' && !id) return json(201, saveNote(library(false), version, body));
+        if (req.method === 'PUT' && id) return json(200, saveNote(library(false), version, body, id));
+        if (req.method === 'DELETE' && id) return json(200, deleteNote(library(false), version, id, body));
+        throw new Problem(405, '请求方法无效');
+      }
+      const bookmarks = /^\/api\/versions\/([\w-]{1,64})\/bookmarks$/.exec(req.url);
+      if (bookmarks) {
+        const body = req.method === 'GET' ? undefined : await readJSON(req, 32 * 1024);
+        if (req.method === 'POST') return json(201, setBookmark(library(false), bookmarks[1], body));
+        if (req.method === 'DELETE') return json(200, removeBookmark(library(false), bookmarks[1], body));
         throw new Problem(405, '请求方法无效');
       }
       const practice = /^\/api\/versions\/([\w-]{1,64})\/code\/([\w-]{1,64})\/(sample|judge)$/.exec(req.url);

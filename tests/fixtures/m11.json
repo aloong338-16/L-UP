@@ -1,0 +1,45 @@
+{
+  "course": "m11-synthetic",
+  "version": "m11-synthetic-1",
+  "title": "M11 合成整理课",
+  "category": "学习整理",
+  "lessons": [
+    {
+      "id": "anchor",
+      "title": "定位原文",
+      "text": "这一段正文用于验证笔记和收藏会回到同一处原文。",
+      "example": "合成示例：先读原文，再写下自己的理解。",
+      "exercise": {
+        "id": "anchor-q",
+        "prompt": "哪一项属于正式提交？",
+        "options": ["只保存草稿", "点击提交答案", "打开整理页"],
+        "answer": 1,
+        "explanation": "只有点击提交答案才会产生提交历史。"
+      }
+    },
+    {
+      "id": "practice",
+      "title": "错题重练",
+      "text": "这一节用于验证错误提交进入错题本，改对后从错题本移除。",
+      "exercise": {
+        "id": "practice-q",
+        "prompt": "错题本应依据什么记录？",
+        "options": ["未提交草稿", "正式提交结果", "滚动位置"],
+        "answer": 1,
+        "explanation": "错题本只读取正式提交的结果。"
+      }
+    },
+    {
+      "id": "draft",
+      "title": "草稿不入错题",
+      "text": "这一节只留下草稿，不提交。",
+      "exercise": {
+        "id": "draft-q",
+        "prompt": "草稿是否算错题？",
+        "options": ["算", "不算"],
+        "answer": 1,
+        "explanation": "没有提交就没有判题结果。"
+      }
+    }
+  ]
+}

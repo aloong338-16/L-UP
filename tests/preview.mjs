@@ -10,6 +10,7 @@ const web = process.argv.includes('--web');
 const webCourse = process.argv.includes('--web-course');
 const code = process.argv.includes('--code');
 const m10 = process.argv.includes('--m10');
+const m11 = process.argv.includes('--m11');
 const background = process.argv.includes('--timed');
 const lifetimeMinutes = 30;
 if (code && process.argv.slice(2).some(arg => !['--code', '--timed'].includes(arg))) {
@@ -17,6 +18,9 @@ if (code && process.argv.slice(2).some(arg => !['--code', '--timed'].includes(ar
 }
 if (m10 && process.argv.slice(2).some(arg => !['--m10', '--timed'].includes(arg))) {
   throw new Error('M10 批改验收入口不与其他预览模式合用');
+}
+if (m11 && process.argv.slice(2).some(arg => !['--m11', '--timed'].includes(arg))) {
+  throw new Error('M11 学习整理验收入口不与其他预览模式合用');
 }
 if ((web || webCourse) && process.argv.some(arg => ![web ? '--web' : '--web-course', '--timed'].includes(arg) && arg.startsWith('--'))) {
   throw new Error('联网取材验收入口不与其他预览模式合用');
@@ -46,7 +50,7 @@ if (webCourse || process.argv.some(arg => ['--generate', '--custom', '--pdf'].in
     throw error;
   }
 }
-const fixture = m10 ? 'm10' : code ? 'code' : process.argv.includes('--routes') ? 'routes' :
+const fixture = m10 ? 'm10' : m11 ? 'm11' : code ? 'code' : process.argv.includes('--routes') ? 'routes' :
   process.argv.includes('--assessment') || process.argv.includes('--ai') ? 'assessment' : null;
 if (fixture) {
   try {
@@ -78,26 +82,12 @@ let restarting;
 let stopping;
 if (code) {
   console.log(`L-UP 临时编程练习验收库：${app.origin}/`);
-  if (!background) {
-    console.log('等页面显示已保存，输入 r 并回车重启服务（保留本库和地址），输入 q 并回车退出并清理。');
-    commands = createInterface({ input: process.stdin, terminal: false });
-    commands.on('line', async line => {
-      if (line.trim() === 'q') return stop();
-      if (line.trim() !== 'r' || restarting || stopping) return;
-      restarting = app.restart();
-      try {
-        await restarting;
-        console.log(`服务已重启，请刷新原页面：${app.origin}/`);
-      } catch {
-        console.error('重启失败，请检查端口是否被占用。');
-      } finally {
-        restarting = null;
-      }
-    });
-  }
 } else if (m10) {
   console.log(`L-UP 临时 M10 批改验收库：${app.origin}/#${'m10-synthetic-1'}`);
   console.log('已配置模拟通用 AI 和本地合成运行器；模型、判题和课程均只使用合成数据。');
+} else if (m11) {
+  console.log(`L-UP 临时 M11 学习整理验收库：${app.origin}/#m11-synthetic-1`);
+  console.log('笔记、收藏、错题重练和历史提交只使用合成课程与独立临时库。');
 } else if (webCourse) {
   console.log(`L-UP 临时联网资料课验收库：${app.origin}/#generate/`);
   console.log('已配置模拟搜索与普通通用 AI，所有请求只使用合成数据，不需部署 SearXNG。');
@@ -109,6 +99,23 @@ if (code) {
   console.log(`L-UP 临时验收库 B（空库，无 AI 配置）：${second.origin}/`);
   console.log('A 的模拟调用初始 2 次，B 为 0 次；离线包流程不应增加两库计次。');
 } else console.log(`L-UP 临时验收库：${app.origin}/`);
+if ((code || m11) && !background) {
+  console.log('保存后输入 r 并回车重启服务（保留本库和地址），输入 q 并回车退出并清理。');
+  commands = createInterface({ input: process.stdin, terminal: false });
+  commands.on('line', async line => {
+    if (line.trim() === 'q') return stop();
+    if (line.trim() !== 'r' || restarting || stopping) return;
+    restarting = app.restart();
+    try {
+      await restarting;
+      console.log(`服务已重启，请刷新原页面：${app.origin}/${m11 ? '#m11-synthetic-1' : ''}`);
+    } catch {
+      console.error('重启失败，请检查端口是否被占用。');
+    } finally {
+      restarting = null;
+    }
+  });
+}
 console.log(`仅使用合成数据，${lifetimeMinutes} 分钟后自动停止并清理，也可按 Ctrl+C 提前退出。`);
 
 async function cleanup() {

@@ -34,6 +34,37 @@
       <button id="delete-confirm"><i data-lucide="trash-2"></i><span></span></button>
     </div>
   </dialog>
+  <dialog id="note-dialog" aria-labelledby="note-title">
+    <form id="note-form">
+      <div class="dialog-bar">
+        <h2 id="note-title">为原文写笔记</h2>
+        <button type="button" data-close title="关闭" aria-label="关闭"><i data-lucide="x"></i></button>
+      </div>
+      <div class="editor">
+        <p id="note-anchor" class="note-anchor"></p>
+        <input type="hidden" id="note-quote" name="quote">
+        <div class="note-toolbar" role="toolbar" aria-label="笔记格式">
+          <select id="note-block" title="段落格式" aria-label="段落格式">
+            <option value="p">正文</option>
+            <option value="h2">标题</option>
+            <option value="h3">小标题</option>
+          </select>
+          <button type="button" data-note-command="bold" title="加粗" aria-label="加粗"><i data-lucide="bold"></i></button>
+          <button type="button" data-note-command="italic" title="斜体" aria-label="斜体"><i data-lucide="italic"></i></button>
+          <button type="button" data-note-command="highlight" title="高亮" aria-label="高亮"><i data-lucide="highlighter"></i></button>
+          <button type="button" data-note-command="unordered" title="项目列表" aria-label="项目列表"><i data-lucide="list"></i></button>
+          <button type="button" data-note-command="ordered" title="编号列表" aria-label="编号列表"><i data-lucide="list-ordered"></i></button>
+        </div>
+        <div id="note-editor" class="note-editor" contenteditable="true" role="textbox"
+          aria-multiline="true" aria-label="笔记内容"></div>
+        <p id="note-error" role="alert" hidden></p>
+      </div>
+      <div class="dialog-bar">
+        <button type="button" id="note-cancel">取消</button>
+        <button class="primary" type="submit"><i data-lucide="save"></i>保存笔记</button>
+      </div>
+    </form>
+  </dialog>
   <dialog id="publisher" aria-labelledby="publish-title">
     <form>
       <div class="dialog-bar">

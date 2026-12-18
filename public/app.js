@@ -22,6 +22,7 @@ let courses = [];
 let view = 'home';
 let routeId;
 let session;
+let organizeData;
 let switching = false;
 let retry;
 let dark = localStorage.getItem('theme') === 'dark';
@@ -38,6 +39,7 @@ function renderHeader() {
       <button data-go="home" class="${view === 'home' ? 'active' : ''}">${icon('house')}学习首页</button>
       <button data-go="library" class="${view === 'library' || view === 'generate' || (session && !routeId) ? 'active' : ''}">${icon('library-big')}课程库</button>
       ${demo ? '' : `<button data-go="routes/${routeId ?? ''}" class="${view === 'routes' || routeId ? 'active' : ''}">${icon('route')}学习路线</button>`}
+      ${demo ? '' : `<button data-go="organize" class="${view === 'organize' ? 'active' : ''}">${icon('notebook-tabs')}学习整理</button>`}
       ${demo ? '' : `<button data-go="ai/" class="${view === 'ai' || view === 'web-settings' ? 'active' : ''}">${icon('settings-2')}AI 设置</button>`}
     </nav>
     <div class="tools">
@@ -201,6 +203,7 @@ function newSession(id, data) {
   for (const [q, state] of Object.entries(data.selfAssessments ?? {})) resources.set(`self/${q}`, state);
   return {
     ...data, id, selfAssessments: data.selfAssessments ?? {}, aiFeedback: data.aiFeedback ?? [],
+    notes: data.notes ?? [], bookmarks: data.bookmarks ?? [], mistakes: data.mistakes ?? [],
     resources, dirty: new Set(), url: `${base(demo)}/versions/${id}/`,
     get current() { return this.lessons.find(item => item.id === progress.value.lesson); }
   };
@@ -358,6 +361,7 @@ function renderExercise(exercise, refs) {
     const hasAnswer = typeof value === 'string' && value.trim();
     return `<section data-point="exercise">
       <h3>开放题 <small id="draft">${hasAnswer ? '草稿 · 未提交' : '仅保存草稿'}</small></h3>
+      ${anchorTools('exercise')}
       <p id="open-prompt">${escape(exercise.prompt)}</p>
       <label class="open-answer"><span>我的回答</span><textarea id="open-answer" rows="8" maxlength="12000"
         aria-describedby="open-prompt"></textarea></label>
@@ -374,6 +378,7 @@ function renderExercise(exercise, refs) {
     const runnable = Boolean(session.codeAvailable && exercise.samples?.length);
     return `<section data-point="exercise">
       <h3>编程练习 <small id="draft">${value ? '草稿 · 未提交' : '仅保存草稿'}</small></h3>
+      ${anchorTools('exercise')}
       <p id="code-prompt">${escape(exercise.prompt)}</p>
       <div class="code-editor">
         <div class="caption"><label for="code">${icon('code-xml')}${label} 代码</label><span id="code-size"></span></div>
@@ -407,6 +412,7 @@ function renderExercise(exercise, refs) {
   const hint = value !== null ? '草稿 · 未提交' : history.length ? '已提交' : '单选题';
   return `<section data-point="exercise">
     <h3>${exercise.graded ? '阶段考核' : '随堂练习'} <small id="draft">${hint}</small></h3>
+    ${anchorTools('exercise')}
     <fieldset><legend>${escape(exercise.prompt)}</legend>
       ${exercise.options.map((option, i) => `<label><input type="radio" name="answer" value="${i}" ${value === i ? 'checked' : ''}>
         <span>${letter(i)}</span>${escape(option)}</label>`).join('')}
@@ -491,6 +497,347 @@ function updateCodeSize(value) {
   size.classList.toggle('over-limit', length > codeLimit);
 }
 
+const pointNames = { text: '正文', example: '示例', exercise: '练习' };
+
+function originalText(point) {
+  const lesson = session.current;
+  return point === 'exercise' ? lesson.exercise?.prompt : lesson[point];
+}
+
+function anchoredQuote(point) {
+  const source = originalText(point);
+  return typeof source === 'string' ? source.slice(0, 240) : '';
+}
+
+function noteDocumentFromText(value) {
+  return {
+    version: 1,
+    blocks: String(value ?? '').replace(/\r\n?/g, '\n').split('\n')
+      .map(text => ({ type: 'paragraph', children: [{ text, marks: [] }] }))
+  };
+}
+
+function noteInlineHtml(children) {
+  return children.map(child => {
+    let html = escape(child.text).replace(/\n/g, '<br>');
+    if (child.marks?.includes('highlight')) html = `<mark>${html}</mark>`;
+    if (child.marks?.includes('italic')) html = `<em>${html}</em>`;
+    if (child.marks?.includes('bold')) html = `<strong>${html}</strong>`;
+    return html;
+  }).join('');
+}
+
+function noteContentHtml(content, body) {
+  const document = content?.version === 1 && Array.isArray(content.blocks) ? content : noteDocumentFromText(body);
+  const output = [];
+  for (let index = 0; index < document.blocks.length; index++) {
+    const block = document.blocks[index];
+    if (block.type === 'list-item') {
+      const tag = block.ordered ? 'ol' : 'ul';
+      const items = [];
+      while (index < document.blocks.length && document.blocks[index].type === 'list-item' &&
+          document.blocks[index].ordered === block.ordered) {
+        items.push(`<li>${noteInlineHtml(document.blocks[index].children)}</li>`);
+        index++;
+      }
+      index--;
+      output.push(`<${tag}>${items.join('')}</${tag}>`);
+    } else if (block.type === 'heading') {
+      output.push(`<h${block.level}>${noteInlineHtml(block.children)}</h${block.level}>`);
+    } else {
+      output.push(`<p>${noteInlineHtml(block.children)}</p>`);
+    }
+  }
+  return output.join('');
+}
+
+function noteEditorInline(node, marks = []) {
+  if (node.nodeType === Node.TEXT_NODE) return node.nodeValue ? [{ text: node.nodeValue, marks }] : [];
+  if (node.nodeType !== Node.ELEMENT_NODE) return [];
+  if (node.tagName === 'BR') return [{ text: '\n', marks: [...marks] }];
+  const next = [...marks];
+  if (['B', 'STRONG'].includes(node.tagName)) next.push('bold');
+  if (['I', 'EM'].includes(node.tagName)) next.push('italic');
+  if (node.tagName === 'MARK') next.push('highlight');
+  return [...node.childNodes].flatMap(child => noteEditorInline(child, [...new Set(next)]));
+}
+
+function noteEditorDocument() {
+  const editor = document.querySelector('#note-editor');
+  const blocks = [];
+  const add = (element, type = 'paragraph') => {
+    const children = noteEditorInline(element);
+    const safeChildren = children.length ? children : [{ text: '', marks: [] }];
+    blocks.push(type === 'heading' ?
+      { type, level: Number(element.tagName.slice(1)), children: safeChildren } :
+      { type, children: safeChildren });
+  };
+  const collect = parent => {
+    let inline = [];
+    const flush = () => {
+      if (inline.length) blocks.push({ type: 'paragraph', children: inline });
+      inline = [];
+    };
+    for (const node of parent.childNodes) {
+      // Typing in an empty editor can leave inline nodes directly under the editor.
+      if (node.nodeType === Node.TEXT_NODE || ['B', 'STRONG', 'I', 'EM', 'MARK', 'SPAN', 'BR'].includes(node.nodeName)) {
+        inline.push(...noteEditorInline(node));
+        continue;
+      }
+      if (node.nodeType !== Node.ELEMENT_NODE) continue;
+      flush();
+      if (['UL', 'OL'].includes(node.tagName)) {
+        for (const item of node.children) {
+          const children = noteEditorInline(item);
+          blocks.push({ type: 'list-item', ordered: node.tagName === 'OL',
+            children: children.length ? children : [{ text: '', marks: [] }] });
+        }
+      } else if (/^H[1-3]$/.test(node.tagName)) {
+        add(node, 'heading');
+      } else if ([...node.children].some(child => ['UL', 'OL', 'H1', 'H2', 'H3'].includes(child.tagName))) {
+        collect(node);
+      } else {
+        add(node);
+      }
+    }
+    flush();
+  };
+  collect(editor);
+  while (blocks.length > 1 && !blocks.at(-1).children.some(child => child.text)) blocks.pop();
+  if (!blocks.length) blocks.push({ type: 'paragraph', children: [{ text: '', marks: [] }] });
+  return { version: 1, blocks };
+}
+
+function setNoteEditor(content, body) {
+  const editor = document.querySelector('#note-editor');
+  if (!editor) return;
+  editor.innerHTML = noteContentHtml(content, body);
+}
+
+function highlightSelection(editor) {
+  const selection = window.getSelection();
+  if (!selection?.rangeCount || selection.isCollapsed || !editor.contains(selection.anchorNode) ||
+      !editor.contains(selection.focusNode)) return;
+  const range = selection.getRangeAt(0);
+  const backward = selection.anchorNode === range.endContainer && selection.anchorOffset === range.endOffset;
+  const walker = document.createTreeWalker(editor, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT, {
+    acceptNode: node => node.nodeName === 'BR' || (node.nodeType === Node.TEXT_NODE && node.length) ?
+      NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_SKIP
+  });
+  const parts = [];
+  while (walker.nextNode()) {
+    const node = walker.currentNode;
+    if (!range.intersectsNode(node)) continue;
+    if (node.nodeName === 'BR') {
+      parts.push({ node });
+      continue;
+    }
+    const start = range.startContainer === node ? range.startOffset : 0;
+    const end = range.endContainer === node ? range.endOffset : node.length;
+    if (start < end) parts.push({ node, start, end });
+  }
+  const textParts = parts.filter(part => part.start !== undefined);
+  if (!textParts.length) return;
+  const highlighted = node => node.parentElement.closest('mark');
+  const remove = textParts.every(({ node }) => highlighted(node));
+  const selected = parts.map(({ node, start, end }) => {
+    if (start === undefined) return node;
+    if (end < node.length) node.splitText(end);
+    return start ? node.splitText(start) : node;
+  });
+  const wrap = node => {
+    const mark = document.createElement('mark');
+    node.before(mark);
+    mark.append(node);
+  };
+  if (remove) {
+    const selectedNodes = new Set(selected);
+    const marks = new Set();
+    for (const node of selected) {
+      for (let parent = node.parentElement; parent !== editor; parent = parent.parentElement) {
+        if (parent.tagName === 'MARK') marks.add(parent);
+      }
+    }
+    // Unwrap every selected mark ancestor, retaining highlights on unselected leaves.
+    const keep = [];
+    walker.currentNode = editor;
+    while (walker.nextNode()) {
+      const node = walker.currentNode;
+      if (!selectedNodes.has(node) && marks.has(highlighted(node))) keep.push(node);
+    }
+    for (const mark of marks) mark.replaceWith(...mark.childNodes);
+    keep.forEach(wrap);
+  } else {
+    for (const node of selected) if (!highlighted(node)) wrap(node);
+  }
+  const first = selected[0];
+  const last = selected.at(-1);
+  const next = document.createRange();
+  if (first.nodeName === 'BR') next.setStartBefore(first);
+  else next.setStart(first, 0);
+  if (last.nodeName === 'BR') next.setEndAfter(last);
+  else next.setEnd(last, last.length);
+  const { startContainer, startOffset, endContainer, endOffset } = next;
+  if (backward) selection.setBaseAndExtent(endContainer, endOffset, startContainer, startOffset);
+  else selection.setBaseAndExtent(startContainer, startOffset, endContainer, endOffset);
+  editor.normalize();
+}
+
+function bookmarkFor(lesson = session.current, point) {
+  return session.bookmarks.find(item => item.lesson === lesson.id && item.point === point);
+}
+
+function anchorTools(point) {
+  if (demo) return '';
+  const saved = bookmarkFor(session.current, point);
+  return `<div class="anchor-tools" data-anchor="${point}">
+    <button class="anchor-button" data-bookmark="${point}" aria-pressed="${Boolean(saved)}"
+      title="${saved ? '取消收藏原文' : '收藏原文'}">${icon(saved ? 'bookmark-check' : 'bookmark')}${saved ? '已收藏' : '收藏'}</button>
+    <button class="anchor-button" data-note="${point}" title="为这段原文写笔记">${icon('notebook-pen')}写笔记</button>
+  </div>`;
+}
+
+function renderOrganize(data) {
+  organizeData = data;
+  const point = item => `${escape(item.lessonTitle)} · ${pointNames[item.point] ?? item.point}`;
+  const noteList = data.notes.length ? `<ul class="organize-list">${data.notes.map(note => `
+    <li><div><strong>${escape(note.title)} · ${point(note)}</strong><blockquote>${escape(note.quote)}</blockquote>
+      <div class="note-content">${noteContentHtml(note.content, note.body)}</div>
+      <time>${new Date(note.updated).toLocaleString('zh-CN', { hour12: false })}</time></div>
+      <div class="organize-actions"><button class="secondary" data-open-anchor="${escape(note.version)}" data-anchor-lesson="${escape(note.lesson)}" data-anchor-point="${escape(note.point)}">${icon('locate-fixed')}回原文</button>
+        <button class="secondary" data-edit-note="${escape(note.id)}">${icon('pencil')}编辑</button>
+        <button class="secondary" data-delete-note="${escape(note.id)}">${icon('trash-2')}删除</button></div></li>`).join('')}</ul>` :
+    '<p class="organize-empty">还没有笔记。阅读正文时可以直接添加。</p>';
+  const bookmarkList = data.bookmarks.length ? `<ul class="organize-list">${data.bookmarks.map(item => `
+    <li><div><strong>${escape(item.title)} · ${point(item)}</strong><blockquote>${escape(item.quote)}</blockquote>
+      <time>${new Date(item.created).toLocaleString('zh-CN', { hour12: false })}</time></div>
+      <button class="secondary" data-open-anchor="${escape(item.version)}" data-anchor-lesson="${escape(item.lesson)}" data-anchor-point="${escape(item.point)}">${icon('locate-fixed')}回原文</button></li>`).join('')}</ul>` :
+    '<p class="organize-empty">还没有收藏。收藏会保留到对应课程版本的原文位置。</p>';
+  const mistakeList = data.mistakes.length ? `<ul class="organize-list">${data.mistakes.map(item => `
+    <li><div><strong>${escape(item.title)} · ${escape(item.lessonTitle)}</strong><p>${escape(item.prompt)}</p>
+      <small>最近一次提交错误 · 错误 ${item.wrongCount} 次</small></div>
+      <button class="primary" data-open-anchor="${escape(item.version)}" data-anchor-lesson="${escape(item.lesson)}" data-anchor-point="exercise">${icon('rotate-ccw')}重练</button></li>`).join('')}</ul>` :
+    '<p class="organize-empty">还没有错题。只有正式提交后的错误会进入这里，未提交草稿不会计入。</p>';
+  const history = data.submissions.length ? `<div class="history-table">${data.submissions.map(item => `
+    <div class="history-row"><span>${escape(item.title)} · ${escape(item.lessonTitle)}</span><span>${item.correct ? '正确' : '错误'}</span>
+      <span>${item.question ? escape(item.prompt) : ''}</span><time>${new Date(item.submitted).toLocaleString('zh-CN', { hour12: false })}</time>
+      <button class="secondary" data-open-anchor="${escape(item.version)}" data-anchor-lesson="${escape(item.lesson)}" data-anchor-point="exercise">${icon('locate-fixed')}查看</button></div>`).join('')}</div>` :
+    '<p class="organize-empty">还没有正式提交记录。保存草稿不会出现在这里。</p>';
+  document.title = '学习整理 · L-UP';
+  page.innerHTML = `<section id="organize">
+    <div class="heading"><div><h1>学习整理</h1><p class="page-lead">把原文旁的笔记、收藏、错题和提交记录放在一起。</p></div>
+      <button class="secondary" data-export-notes title="导出排版笔记">${icon('download')}导出笔记</button></div>
+    <div class="organize-grid">
+      <section><div class="heading sub"><h2>我的笔记</h2><span>${data.notes.length} 条</span></div>${noteList}</section>
+      <section><div class="heading sub"><h2>我的收藏</h2><span>${data.bookmarks.length} 条</span></div>${bookmarkList}</section>
+      <section><div class="heading sub"><h2>错题重练</h2><span>${data.mistakes.length} 道</span></div>${mistakeList}</section>
+      <section class="organize-history"><div class="heading sub"><h2>历史提交</h2><span>${data.submissions.length} 次</span></div>${history}</section>
+    </div>
+  </section>`;
+  lucide.createIcons();
+}
+
+function noteDialog(note = null, point = null) {
+  const dialog = document.querySelector('#note-dialog');
+  const title = dialog.querySelector('#note-title');
+  const editor = dialog.querySelector('#note-editor');
+  const anchor = dialog.querySelector('#note-anchor');
+  const lesson = note?.lesson ? session?.lessons?.find(item => item.id === note.lesson) ??
+    (note ? { title: note.lessonTitle } : null) : session?.current;
+  const source = note?.quote ?? (point && anchoredQuote(point));
+  dialog.dataset.noteId = note?.id ?? '';
+  dialog.dataset.noteVersion = note?.version ?? session?.id ?? '';
+  dialog.dataset.noteRevision = note?.revision ?? '';
+  dialog.dataset.noteLesson = note?.lesson ?? session?.current?.id ?? '';
+  dialog.dataset.notePoint = note?.point ?? point ?? 'text';
+  title.textContent = note ? '编辑笔记' : '为原文写笔记';
+  anchor.textContent = `${lesson?.title ?? ''} · ${pointNames[dialog.dataset.notePoint] ?? dialog.dataset.notePoint}：${source ?? ''}`;
+  dialog.querySelector('#note-quote').value = note?.quote ?? '';
+  setNoteEditor(note?.content, note?.body ?? '');
+  dialog.querySelector('#note-block').value = 'p';
+  dialog.querySelector('#note-error').hidden = true;
+  dialog.querySelector('[data-close]').onclick = () => dialog.close();
+  dialog.oncancel = event => {
+    if (dialog.querySelector('form').inert) event.preventDefault();
+  };
+  lucide.createIcons();
+  dialog.showModal();
+  editor.focus();
+}
+
+async function saveNoteForm(event) {
+  if (event.target.id !== 'note-form') return;
+  event.preventDefault();
+  const dialog = event.target.closest('dialog');
+  const form = event.target;
+  if (form.inert) return;
+  const errorBox = form.querySelector('#note-error');
+  errorBox.hidden = true;
+  const content = noteEditorDocument();
+  const body = content.blocks.map(block => block.children.map(child => child.text).join('')).join('\n');
+  const id = dialog.dataset.noteId;
+  const version = dialog.dataset.noteVersion || session?.id;
+  if (!version || !body.trim()) {
+    errorBox.textContent = '请先填写笔记内容。';
+    errorBox.hidden = false;
+    return;
+  }
+  const payload = id ? { published: session?.published ?? courses.find(item => item.id === version)?.published,
+    revision: Number(dialog.dataset.noteRevision), content } :
+    { published: session.published, lesson: dialog.dataset.noteLesson, point: dialog.dataset.notePoint,
+      quote: dialog.querySelector('#note-quote').value || undefined, content };
+  form.inert = true;
+  form.setAttribute('aria-busy', 'true');
+  try {
+    const saved = await request(`/api/versions/${version}/notes${id ? `/${id}` : ''}`, payload, id ? 'PUT' : 'POST');
+    dialog.close();
+    if (session?.id === version) {
+      if (id) session.notes = session.notes.map(item => item.id === id ? { ...item, ...saved } : item);
+      else session.notes = [saved, ...session.notes];
+      renderStudy();
+      lucide.createIcons();
+    } else navigate('organize', false, id ? '笔记已更新' : '笔记已保存');
+  } catch (error) {
+    errorBox.textContent = error.status ? error.message : '笔记暂时无法保存，请重试。';
+    errorBox.hidden = false;
+  } finally {
+    form.inert = false;
+    form.removeAttribute('aria-busy');
+  }
+}
+
+async function toggleBookmark(point) {
+  if (!session || demo) return;
+  const lesson = session.current;
+  const current = bookmarkFor(lesson, point);
+  try {
+    const payload = { published: session.published, lesson: lesson.id, point,
+      ...(current ? {} : { quote: anchoredQuote(point) }) };
+    await request(`${session.url}bookmarks`, payload, current ? 'DELETE' : 'POST');
+  } catch (error) {
+    // Keep the visible state unchanged when a stale page loses the race.
+    alertBox.textContent = error.status ? error.message : '收藏状态暂时无法保存，请重试。';
+    alertBox.hidden = false;
+    return;
+  }
+  session.bookmarks = current ? session.bookmarks.filter(item => !(item.lesson === lesson.id && item.point === point)) :
+    [...session.bookmarks, { lesson: lesson.id, point, quote: anchoredQuote(point), created: Date.now() }];
+  renderStudy();
+  lucide.createIcons();
+}
+
+function openAnchor(version, lesson, point) {
+  if (session?.id === version) {
+    const target = session.lessons.find(item => item.id === lesson);
+    if (!target || target.locked) return;
+    session.progress.value = { ...session.progress.value, lesson, point, offset: 0 };
+    renderStudy();
+    page.querySelector(`[data-point=${point}]`)?.scrollIntoView({ block: 'start' });
+    return;
+  }
+  navigate(version, false, '', false, { lesson, point });
+}
+
 function renderStudy() {
   const { id, lessons, current, drafts, progress } = session;
   const { read, completed } = progress.value;
@@ -522,10 +869,11 @@ function renderStudy() {
         <button id="save" title="手动保存" aria-label="手动保存">${icon('save')}</button>
       </div>
       <section data-point="text"><h1>${escape(current.title)}</h1>
+        ${anchorTools('text')}
         ${refs ? '<small>网页资料 · 通用 AI 生成，内容与答案请自行核对</small>' :
           ['ai', 'pack-ai'].includes(course.source) ? '<small>通用 AI 生成 · 未联网取材，内容与答案请自行核对</small>' : ''}
         ${webCitedText(current.text, refs?.paragraphs, refs)}</section>
-      ${current.example ? `<section data-point="example"><h3>示例</h3>${webCitedText(current.example, refs?.example, refs, 'pre')}
+      ${current.example ? `<section data-point="example"><h3>示例</h3>${anchorTools('example')}${webCitedText(current.example, refs?.example, refs, 'pre')}
         ${current.note ? webCitedText(current.note, refs?.summary, refs) : ''}</section>` : ''}
       ${renderExercise(exercise, refs)}
       ${renderPdfSources(current.pdfRefs, session.pdfSource)}
@@ -750,7 +1098,7 @@ async function submitAnswer() {
   }
 }
 
-async function navigate(target, nextDemo = demo, notice = '', makeup = false) {
+async function navigate(target, nextDemo = demo, notice = '', makeup = false, anchor = null) {
   if (switching) return;
   if (page.querySelector('#generation[data-dirty]') && !window.confirm('尚有未保存的修改，放弃修改并离开？')) return;
   switching = true;
@@ -767,6 +1115,7 @@ async function navigate(target, nextDemo = demo, notice = '', makeup = false) {
     }
     const ai = generation || (!nextDemo && target === 'ai/') ? await request('/api/ai') : null;
     const web = !nextDemo && ['web/', 'web/settings'].includes(target) ? await request('/api/web') : null;
+    const organizePage = !nextDemo && target === 'organize' ? await request('/api/organize') : null;
     const jobWeb = jobs && jobs.some(item => item.id === generation[1] && item.web && !item.version && !item.busy) ?
       await request('/api/web') : null;
     const catalog = path && !path[2] ? await request('/api/routes') : null;
@@ -780,9 +1129,19 @@ async function navigate(target, nextDemo = demo, notice = '', makeup = false) {
     courses = nextCourses;
     routeId = catalog ? (catalog.routes.find(r => r.id === path[1]) ?? catalog.routes[0])?.id : path?.[1];
     view = course ? 'study' : catalog ? 'routes' : generation ? 'generate' : ai ? 'ai' :
-      web ? (target === 'web/settings' ? 'web-settings' : 'web') : target === 'library' ? 'library' : 'home';
+      web ? (target === 'web/settings' ? 'web-settings' : 'web') :
+        organizePage ? 'organize' : target === 'library' ? 'library' : 'home';
     session = course ? newSession(course.id, data) : null;
     if (session) session.ai = studyAI;
+    if (session && anchor) {
+      const targetLesson = session.lessons.find(item => item.id === anchor.lesson);
+      if (targetLesson && !targetLesson.locked) {
+        const value = { ...session.progress.value, lesson: anchor.lesson, point: anchor.point, offset: 0 };
+        session.progress.value = value;
+        session.resources.get('progress').value = value;
+        session.dirty.add('progress');
+      }
+    }
     retry = null;
     alertBox.hidden = true;
     renderHeader();
@@ -797,8 +1156,10 @@ async function navigate(target, nextDemo = demo, notice = '', makeup = false) {
     else if (generation) renderGeneration(page, jobs, generation[1], ai, navigate, notice, jobWeb);
     else if (ai) renderAI(page, ai);
     else if (web) renderWeb(page, web, view === 'web-settings', notice);
+    else if (organizePage) renderOrganize(organizePage);
     else renderLibrary(notice);
     lucide.createIcons();
+    if (session && anchor) await flush(session);
     scrollTo(0, session?.progress.value.offset ?? 0);
     const saved = session?.progress.value;
     if (!makeup && saved?.viewport !== undefined &&
@@ -814,7 +1175,7 @@ async function navigate(target, nextDemo = demo, notice = '', makeup = false) {
     history.replaceState(null, '', `#${hash}`);
     if (generation) return { jobs, ai };
   } catch (error) {
-    retry = () => navigate(target, nextDemo, notice, makeup);
+    retry = () => navigate(target, nextDemo, notice, makeup, anchor);
     alertBox.innerHTML = [403, 404, 409].includes(error.status) && target.startsWith('routes/') ?
       `${escape(error.message)}<button data-go="routes/">查看路线</button>` :
       '暂时无法打开学习库，请检查本地服务。<button id="retry">重试</button>';
@@ -840,6 +1201,37 @@ async function exportVersion(id, button) {
   openPackExport({ ...course, published: current?.published ?? course.published }, button);
 }
 
+async function exportNotes(button) {
+  button.disabled = true;
+  try {
+    const response = await fetch('/api/notes/export');
+    if (!response.ok) throw new Error('导出失败');
+    const blob = await response.blob();
+    const link = document.createElement('a');
+    link.href = URL.createObjectURL(blob);
+    link.download = 'l-up-notes.html';
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+  } catch {
+    alertBox.textContent = '笔记暂时无法导出，请重试。';
+    alertBox.hidden = false;
+  } finally {
+    button.disabled = false;
+  }
+}
+
+document.addEventListener('mousedown', event => {
+  if (event.target.closest('[data-note-command]')) event.preventDefault();
+});
+
+document.addEventListener('change', event => {
+  if (event.target.id !== 'note-block') return;
+  const editor = document.querySelector('#note-editor');
+  if (!editor) return;
+  editor.focus();
+  document.execCommand('formatBlock', false, event.target.value.toUpperCase());
+});
+
 document.addEventListener('click', event => {
   const button = event.target.closest('button');
   if (!button || switching) return;
@@ -851,6 +1243,47 @@ document.addEventListener('click', event => {
     renderHeader();
     lucide.createIcons();
   } else if (button.id === 'retry') retry();
+  else if (button.dataset.noteCommand) {
+    const editor = document.querySelector('#note-editor');
+    if (!editor) return;
+    editor.focus();
+    const command = button.dataset.noteCommand;
+    if (command === 'bold') document.execCommand('bold');
+    else if (command === 'italic') document.execCommand('italic');
+    else if (command === 'highlight') highlightSelection(editor);
+    else if (command === 'unordered') document.execCommand('insertUnorderedList');
+    else if (command === 'ordered') document.execCommand('insertOrderedList');
+  }
+  else if (button.hasAttribute('data-export-notes')) exportNotes(button);
+  else if (button.dataset.openAnchor) {
+    openAnchor(button.dataset.openAnchor, button.dataset.anchorLesson, button.dataset.anchorPoint);
+  } else if (button.dataset.editNote) {
+    const note = organizeData?.notes.find(item => item.id === button.dataset.editNote);
+    if (note) noteDialog(note);
+  } else if (button.dataset.deleteNote) {
+    const note = organizeData?.notes.find(item => item.id === button.dataset.deleteNote);
+    if (note && window.confirm('删除这条笔记？')) {
+      request(`/api/versions/${note.version}/notes/${note.id}`,
+        { published: courses.find(item => item.id === note.version)?.published, revision: note.revision }, 'DELETE')
+        .then(() => navigate('organize', false, '笔记已删除'))
+        .catch(error => {
+          alertBox.textContent = error.status ? error.message : '笔记暂时无法删除，请重试。';
+          alertBox.hidden = false;
+        });
+    }
+  } else if (button.dataset.bookmark) {
+    toggleBookmark(button.dataset.bookmark);
+  } else if (button.dataset.note) {
+    const point = button.dataset.note;
+    const selected = window.getSelection()?.toString().trim();
+    const quote = selected && originalText(point)?.includes(selected) ? selected : '';
+    noteDialog(null, point);
+    document.querySelector('#note-quote').value = quote;
+    document.querySelector('#note-anchor').textContent =
+      `${session.current.title} · ${pointNames[point]}：${quote || anchoredQuote(point)}`;
+  } else if (button.id === 'note-cancel') {
+    document.querySelector('#note-dialog').close();
+  }
   else if (button.dataset.delete) confirmDeletion(button.dataset.delete);
   else if (!demo && button.dataset.packExport) exportVersion(button.dataset.packExport, button);
   else if (!demo && button.hasAttribute('data-pack-import')) {
@@ -947,6 +1380,13 @@ function editCodeIndent(event) {
 }
 
 page.addEventListener('keydown', editCodeIndent);
+document.addEventListener('submit', saveNoteForm);
+const noteEditor = document.querySelector('#note-editor');
+noteEditor.addEventListener('paste', event => {
+  event.preventDefault();
+  if (event.clipboardData) document.execCommand('insertText', false, event.clipboardData.getData('text/plain'));
+});
+noteEditor.addEventListener('drop', event => event.preventDefault());
 
 page.addEventListener('input', event => {
   if (!['code', 'open-answer'].includes(event.target.id) || switching) return;
