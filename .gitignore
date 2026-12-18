@@ -30,6 +30,10 @@ backups/
 *.sqlite3
 *.sqlite3-*
 *.sqlitedb
+*.lup-course.json
+*.lup-records.json
+l-up-notes.html
+l-up-notes (*).html
 *.pdf
 !docs/L-UP-Design-v*.pdf
 !tests/fixtures/*.pdf
@@ -44,6 +48,7 @@ __pycache__/
 .venv/
 node_modules/
 dist/
+*-portable.zip
 build/
 coverage/
 test-results/

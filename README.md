@@ -295,6 +295,36 @@ node tests/offline-candidate-probe.mjs
 3. **重启与窄屏**：保存一次复习结果后在预览终端输入 `r`，刷新原地址，复习记录仍保留且已答题目不重新进入到期列表。将窗口调整为 375px，页面不应横向溢出。
 4. **边界**：复习不改正式提交、阶段通过、路线、草稿或课程包；复习记录只落本机 SQLite。本轮不验开放题、编程题、AI 辅助复习或迁移复习记录。
 
+## 验证 M13
+
+**仅用干净源码副本和合成库。** 不从开发目录整包复制，不复制 `.git`、`node_modules`、`build`、数据库或本机配置。准备 M11 的 `1915705` 和 M12 的 `987638d` 各一份干净源码（可用 `git archive`），在各副本用 Node.js 24.16.0 执行 `npm ci`。首次安装需要网络；安装后以下学习操作不需要公网、模型或密钥。源码启动不等于便携 C 运行器验收。
+
+**第二台电脑启动与双机续学**
+
+1. 在第二台电脑的新 PowerShell 中先设置隔离环境，再进入 M12 副本执行 `npm start`。按终端地址打开，不进入测试体验。首页应显示「课程库还是空的」，无路线、学习整理记录或已配置 AI。按 `Ctrl+C` 停止该服务。
+
+   ```powershell
+   $m13 = Join-Path ([IO.Path]::GetTempPath()) ('l-up-m13-' + [guid]::NewGuid())
+   $env:LOCALAPPDATA = Join-Path $m13 'clean-profile'
+   $env:TEMP = Join-Path $m13 'temp'
+   $env:TMP = $env:TEMP
+   New-Item -ItemType Directory -Path $env:LOCALAPPDATA,$env:TEMP | Out-Null
+   $env:PORT = '0'
+   npm start
+   ```
+
+2. 两台电脑分别在 M12 副本运行 `npm run preview -- --transfer`，第一台只用其 A 地址，第二台只用其 B 地址。按 [M05b](#验证-m05b) 验证仅课程从头学、携带记录续学与回传；再按[分头学习与合并](#补验分头学习与合并)验逐项选择、取消、去重和回传一致。只传两种合成课程文件，不复制 SQLite，文件传输方式由用户选择。预览 30 分钟后自动清理；如需重来，两台都重启预览，不混用上轮文件。预览包及笔记 HTML 即使被 Git 忽略，也不要放进仓库。
+
+**同库更新与灾备恢复**
+
+这两项可在一台电脑上单独手验，不必等双机复验。若单独进行，先在新 PowerShell 中执行上面的隔离环境设置（不执行最后一行 `npm start`）。
+
+1. 在同一个隔离 PowerShell 中，将 `$env:LOCALAPPDATA` 换成 `$m13` 下另一个新目录（如 `update-profile`，先创建它）。在 M11 副本 `npm start`，导入 `tests/fixtures/m11.json`，留下一处续学位置、已读、未交草稿、正式提交、笔记与收藏，等「已保存」。停服，确认本轮配置目录的 `L-UP` 下没有 `library.sqlite-wal`、`library.sqlite-shm` 或 `library.sqlite-journal`，把 `library.sqlite` 复制到仓库外的新备份目录。若还有边车文件，停止并记录，不要删边车或只拷主文件。
+2. 保持同一 `$env:LOCALAPPDATA`，只切换到 M12 源码再运行 `npm start`。核对原课程、进度、草稿、提交及笔记收藏均在；再做一次客观题复习，记录结果和下次复习时间。停服后按上一步另做一份更新后备份，不覆盖更新前备份。
+3. 将更新后的备份复制到 `$m13` 下另一个**全新**配置目录的 `L-UP/library.sqlite`，不覆盖任何已有库。把 `$env:LOCALAPPDATA` 指向这个新配置目录后再从 M12 启动。确认恢复的是备份时的课程和学习状态，复习记录及其下次到期状态仍在，可继续保存。验收结束先停服，再关闭隔离 PowerShell。备份是私密 SQLite 文件，不是离线课程包；Windows 持久密钥受当前账户保护，不保证换机后可用，本次不配密钥。
+
+本机自动复验：在开发仓库运行 `node tests/m13-deployment.mjs <已安装依赖的 M11 副本> <已安装依赖的 M12 副本>`（含空格的路径加引号）。使用随机端口与独立临时目录，覆盖 Chrome 正常空库、更新、停服备份恢复与两种课程包的记录白名单，结束自动清理。不能替代第二台电脑的实测；[当前状态与分发阻塞](docs/HANDOFF.md#m13-分发前检查)以交接为准。
+
 ## 项目文档
 
 - [系统设计说明书 v0.2（PDF）](docs/L-UP-Design-v0.2.pdf) · [技术设计要点](docs/DESIGN.md)
