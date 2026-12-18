@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { test } from 'node:test';
 import { pdfLimits } from '../public/pdf-scope.js';
 import { prepareGeneration, setup, simulate } from './helpers.mjs';
-import { omittedMarker, pdfRefs, pdfSubject, samplePdf } from './pdf-fixture.mjs';
+import { omittedMarker, pdfRefs, pdfSubject, samplePdf, timingEvidence, timingTopic } from './pdf-fixture.mjs';
 import { client } from './transfer-fixture.mjs';
 
 async function fixture(t, mock = simulate) {
@@ -93,7 +93,7 @@ test('M07：拒绝坏摘录、超范围、非选择引用和正文伪造页码�
     { ...samplePdf, pages: [] },
     { ...samplePdf, pages: [samplePdf.pages[0], samplePdf.pages[0]] },
     { ...samplePdf, pages: Array.from({ length: 5 }, (_, page) => ({ ...samplePdf.pages[0], page: page + 1 })) },
-    ...[{ page: 0 }, { page: 151 }, { text: ' '.repeat(50) }, { text: 'x'.repeat(pdfLimits.excerpt + 1) },
+    ...[{ page: 0 }, { page: Number.MAX_SAFE_INTEGER + 1 }, { text: ' '.repeat(50) }, { text: 'x'.repeat(pdfLimits.excerpt + 1) },
       { truncated: 'no' }].map(change => ({ ...samplePdf, pages: [{ ...samplePdf.pages[0], ...change }] }))
   ];
   for (const pdf of bad) await api('generations', { ...pdfSubject, pdf }, 400);
@@ -149,4 +149,34 @@ test('M07：两种离线包只带页码，目标库可读可答，删除任务�
   assert.deepEqual(await api('courses'), []);
   assert.equal(sent.length, 1);
   assert.equal((await other.api('ai')).used, 0);
+});
+
+test('M14：验证选区和 PNG，发布后本机可读原图，两种包均不带图片，删除清理', async t => {
+  const { app, api, local, sent, consent } = await fixture(t);
+  const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jz1sAAAAASUVORK5CYII=';
+  const figure = { page: 161, rectangle: [50, 200, 850, 350], png, evidence: timingEvidence };
+  const pdf = { name: 'synthetic-local-figure.pdf', figure,
+    pages: [{ page: 161, text: 'SYNTHETIC CLOCK\\nSample on the rising edge.', truncated: false }] };
+  const create = (figure, status) => api('generations', { ...pdfSubject, topic: timingTopic, pdf: { ...pdf, figure } }, status);
+  for (const change of [{ page: 1 }, { rectangle: [500, 0, 600, 300] }, { evidence: '' }, { png: 'not-png' },
+    { png: `${png}AAAA` }]) await create({ ...figure, ...change }, 400);
+  const job = await create(figure, 200);
+  assert.deepEqual(job.pdf, pdf);
+  await api('ai/general/pdf-chapter', consent(job, { confirm: false }), 400);
+  assert.equal(sent.length, 0);
+  const { version } = await api('ai/general/pdf-chapter', consent(job));
+  assert.deepEqual(JSON.parse(sent[0].messages[1].content).figure, { id: 'p161', evidence: timingEvidence });
+  const { pdfSource } = await local.study(version);
+  assert.deepEqual(pdfSource.figure, { page: 161, width: 1, height: 1 });
+  const image = await fetch(`${app.origin}/api/versions/${version}/pdf-figure`);
+  assert.equal(image.headers.get('Content-Type'), 'image/png');
+  assert.deepEqual(Buffer.from(await image.arrayBuffer()), Buffer.from(png, 'base64'));
+  for (const records of [false, true]) {
+    const pack = await local.pack(version, records);
+    assert.deepEqual(pack.course.lessons[0].pdfRefs.exercise, [161]);
+    for (const marker of [png, timingEvidence, pdf.name, 'rectangle']) assert(!JSON.stringify(pack).includes(marker));
+  }
+  const [{ published, changes }] = await api('courses');
+  await api(`courses/${job.course}`, { scope: 'version', versions: [{ id: version, published, changes }] }, 200, 'DELETE');
+  await api(`versions/${version}/pdf-figure`, undefined, 404);
 });

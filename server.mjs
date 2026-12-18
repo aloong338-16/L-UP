@@ -8,8 +8,9 @@ import { generations } from './generation.mjs';
 import { courseTransfer, packLimit } from './transfer.mjs';
 import { createCodePractice } from './code-practice.mjs';
 import { openCWasmCandidate } from './runner/c-wasm-runner.mjs';
+import { pdfLimits } from './public/pdf-scope.js';
 import {
-  changeRoute, deleteCourse, listCourses, notesExport, openLibrary, organize, Problem, publish, removeBookmark,
+  changeRoute, deleteCourse, listCourses, notesExport, openLibrary, organize, pdfFigure, Problem, publish, removeBookmark,
   reviewDue, reviewHistory, reviewItems, routeLibrary, routeStudy, save, saveNote, setBookmark, study, submit,
   submitReview, deleteNote
 } from './library.mjs';
@@ -149,12 +150,19 @@ export function createApp({ testDir, testing = false, mock, webMock, codeRunner 
       }
       const jobs = /^\/api\/generations(?:\/([a-f0-9-]{36}))?$/.exec(req.url);
       if (jobs) {
-        const body = req.method === 'GET' ? undefined : await readJSON(req, 64 * 1024);
+        const body = req.method === 'GET' ? undefined : await readJSON(req,
+          64 * 1024 + Math.ceil(pdfLimits.figureBytes / 3) * 4);
         const db = library(false);
         return json(200, generations(db, req.method, jobs[1], body, (job, reading, selections) => {
           if (!web) throw new Problem(409, '网页正文预览已过期，请重新确认读取');
           return web.selectExcerpts(job, reading, selections);
         }));
+      }
+      const figure = /^\/api\/versions\/([\w-]{1,64})\/pdf-figure$/.exec(req.url);
+      if (req.method === 'GET' && figure) {
+        const bytes = pdfFigure(library(false), figure[1]);
+        res.writeHead(200, { 'Content-Type': 'image/png' });
+        return res.end(bytes);
       }
       const aiPath = /^\/api\/ai(?:\/(general|search|policy)(?:\/(test|explain|models|feedback|diagnosis|outline|chapter|pdf-chapter|web-chapter))?)?$/.exec(req.url);
       if (aiPath) {

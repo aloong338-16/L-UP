@@ -603,6 +603,25 @@ footer button { padding: 8px 10px; border-radius: 6px; font-size: 14px; }
 .pdf-pages li { display: grid; grid-template-columns: minmax(90px, auto) minmax(0, 1fr);
   gap: 10px; padding: 9px 0; border-top: 1px solid var(--line); align-items: baseline; }
 .editor .pdf-pages label { display: flex; align-items: center; gap: 7px; cursor: pointer; margin: 0; }
+.pdf-pager, .pdf-tools { display: flex; align-items: center; gap: 8px; }
+.pdf-pager[hidden] { display: none; }
+.pdf-pager button, .pdf-tools button { width: 36px; height: 36px; flex: 0 0 36px; padding: 0; }
+.pdf-pager label { display: flex; align-items: center; gap: 6px; margin: 0; }
+.pdf-pager input { width: 92px; }
+.pdf-tools { justify-content: space-between; }
+.pdf-tools details { flex: 1; min-width: 0; }
+.pdf-tools summary { cursor: pointer; }
+.pdf-crop, [data-pdf-figure]:not(:empty) { border-top: 1px solid var(--line); margin: 12px 0; padding: 12px 0; }
+.pdf-canvas { position: relative; width: min(100%, 680px); touch-action: none; cursor: crosshair; }
+.pdf-canvas canvas, .pdf-crop-sample { display: block; max-width: 100%; height: auto; }
+.pdf-canvas canvas { width: 100%; }
+.pdf-rectangle { position: absolute; border: 2px solid #007b75; pointer-events: none; box-shadow: 0 0 0 1px white inset; }
+.pdf-coordinates { display: grid; grid-template-columns: repeat(auto-fit, minmax(82px, 1fr)); gap: 8px; margin: 12px 0; }
+.pdf-coordinates label { margin: 0; }
+.pdf-figure { margin: 14px 0; }
+.pdf-figure a { display: block; width: fit-content; max-width: 100%; }
+.pdf-figure img { display: block; max-width: 100%; height: auto; border: 1px solid var(--line); }
+.pdf-figure figcaption { margin-top: 6px; color: var(--muted); font-size: 14px; }
 .pdf-excerpts { margin: 8px 0; }
 .pdf-excerpts details { border-top: 1px solid var(--line); padding: 8px 0 0; }
 .pdf-excerpts summary { color: var(--green); cursor: pointer; font-size: 14px; }

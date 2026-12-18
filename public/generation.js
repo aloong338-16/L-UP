@@ -55,10 +55,12 @@ function confirmGeneration(job, ai, navigate) {
     ${chapter && !job.pdf && !job.web ? `<p>课程名：${escape(job.outline.title)}</p>
       <p>仅生成：${escape(job.outline.chapters[job.selected])}</p>` : ''}
     ${job.web ? `<h3>本次发送的摘录 · ${job.web.excerpts.length} 段</h3>${savedWebExcerpts(job.web, true)}` :
-      job.pdf ? `<h3>本次发送的摘录 · ${job.pdf.pages.length} 页</h3>${pdfExcerpts(job.pdf.pages, true)}` : details}
+      job.pdf ? `<h3>本次发送的摘录 · ${job.pdf.pages.length} 页</h3>${pdfExcerpts(job.pdf.pages, true)}
+        ${job.pdf.figure ? `<h3>本次发送的图解依据 · 第 ${job.pdf.figure.page} 页</h3>
+          <pre>${escape(job.pdf.figure.evidence)}</pre>` : ''}` : details}
     <p class="ai-tip">${ai.simulated ? '仅本机模拟，不向外发送。' : '使用通用 AI 密钥认证，可能产生费用。'}
     ${job.web ? '只发送模型名、主题、深度、所列摘录编号和文字，以及固定生成指令。不发送网页地址、标题、读取时间、搜索词、未选文字或学习记录。' :
-      job.pdf ? '只发送模型名、主题、深度、所列页号与摘录、摘录编号和截断标记，以及固定生成指令。不发送原 PDF、文件名、未选文字或学习记录。' :
+      job.pdf ? '只发送模型名、主题、深度、所列页号与摘录、摘录编号和截断标记、所列图解文字，以及固定生成指令。不发送原 PDF、图表图片、选框坐标、文件名、未选文字或学习记录。' :
       `发送模型名、以上内容和固定的${label}指令，不发送作答选项或学习记录。`}不启用检索。
     本次计 1 次，今日剩余 ${ai.daily - ai.used} 次。${chapter ? '校验通过后发布为独立新版本。' : ''}</p>`,
   '确认发送', async form => {

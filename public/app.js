@@ -5,7 +5,7 @@ import { renderRoutes } from './routes.js';
 import { blocked, renderAI, explainLesson } from './ai.js';
 import { renderGeneration } from './generation.js';
 import { openPackExport, openPackImport } from './transfer.js';
-import { renderPdfSources } from './pdf-course.js';
+import { renderPdfFigure, renderPdfSources } from './pdf-course.js';
 import { renderWeb } from './web.js';
 import { renderWebSources, webCitations, webCitedText } from './web-course.js';
 
@@ -944,7 +944,11 @@ function renderStudy() {
       <section data-point="text"><h1>${escape(current.title)}</h1>
         ${anchorTools('text')}
         ${refs ? '<small>网页资料 · 通用 AI 生成，内容与答案请自行核对</small>' :
+          course.category?.startsWith('PDF 图表课 · ') ? `<small>${session.pdfSource?.figure ?
+            'PDF 图表 · 通用 AI 根据文字依据生成，内容与答案请对照原图核查' :
+            '离线包只保留 PDF 页号，不含原图；请对照原 PDF 阅读和答题。'}</small>` :
           ['ai', 'pack-ai'].includes(course.source) ? '<small>通用 AI 生成 · 未联网取材，内容与答案请自行核对</small>' : ''}
+        ${renderPdfFigure(id, current.pdfRefs, session.pdfSource)}
         ${webCitedText(current.text, refs?.paragraphs, refs)}</section>
       ${current.example ? `<section data-point="example"><h3>示例</h3>${anchorTools('example')}${webCitedText(current.example, refs?.example, refs, 'pre')}
         ${current.note ? webCitedText(current.note, refs?.summary, refs) : ''}</section>` : ''}

@@ -9,7 +9,7 @@
     "start": "node server.mjs",
     "preview": "node tests/preview.mjs",
     "test": "node --test tests/*.test.mjs",
-    "test:browser": "node tests/browser.mjs && node tests/m11.browser.mjs && node tests/m12.browser.mjs",
+    "test:browser": "node tests/browser.mjs && node tests/m11.browser.mjs && node tests/m12.browser.mjs && node tests/m14.browser.mjs",
     "test:runner": "node tests/build-windows-job-launcher.mjs && node tests/windows-job-launcher-probe.mjs && node tests/wasm-runner-probe.mjs --windows-job && node tests/offline-candidate-probe.mjs",
     "package:runner-candidate": "node tests/package-windows-candidate.mjs"
   },

@@ -1,4 +1,4 @@
-import { getDocument, PDFWorker } from '/pdfjs/pdf.mjs';
+import { AnnotationMode, getDocument, PDFDataRangeTransport, PDFWorker } from '/pdfjs/pdf.mjs';
 import { hasPdfText, pdfLimits } from './pdf-scope.js';
 
 class PdfError extends Error {
@@ -31,58 +31,89 @@ async function excerptOf(page) {
   return { text: hasPdfText(text) ? text : '', truncated: clipped || chars.length > pdfLimits.excerpt };
 }
 
-export async function extractPdf(file, status, signal) {
-  if (!file.size || file.size > pdfLimits.bytes) throw new PdfError('请选择不超过 16 MiB 的非空 PDF');
-  const data = new Uint8Array(await file.arrayBuffer());
+export async function openPdf(file, signal) {
+  const data = new Uint8Array(await file.slice(0, 64 * 1024).arrayBuffer());
   if (!new TextDecoder().decode(data.subarray(0, 1024)).includes('%PDF-')) throw new PdfError('文件不是有效的 PDF');
   signal.throwIfAborted();
   const port = new Worker('/pdfjs/pdf.worker.mjs', { type: 'module' });
-  let worker;
   let task;
-  let timeout;
-  let abort;
-  try {
-    worker = PDFWorker.create({ port });
-    task = getDocument({
-      data, worker, cMapUrl: `${location.origin}/pdfjs/cmaps/`,
-      standardFontDataUrl: `${location.origin}/pdfjs/standard_fonts/`,
-      useWorkerFetch: true, disableFontFace: true, useWasm: false, stopAtErrors: true, verbosity: 0
-    });
-    const work = async () => {
-      const pdf = await task.promise;
-      if (pdf.numPages > pdfLimits.pages) throw new PdfError(`PDF 最多支持 ${pdfLimits.pages} 页`);
-      const pages = [];
-      for (let number = 1; number <= pdf.numPages; number++) {
-        status(`本机提取中：${number} / ${pdf.numPages} 页`);
-        let excerpt;
-        try {
-          excerpt = await excerptOf(await pdf.getPage(number));
-        } catch {
-          excerpt = { text: '', truncated: false, failed: true };
-        }
-        pages.push({ page: number, ...excerpt });
-      }
-      if (pages.every(item => item.failed)) throw new PdfError('无法读取这个 PDF 的文字层，请换用可提取文字的文件');
-      return { name: file.name.replace(/[\\/\p{Cc}\p{Cf}\u2028\u2029]/gu, '_'), pages };
-    };
-    return await Promise.race([
-      work(),
-      new Promise((_, reject) => {
-        timeout = setTimeout(() => reject(new PdfError('本机提取超时，请换用页数较少的 PDF')), 30000);
-        abort = () => reject(signal.reason);
-        signal.addEventListener('abort', abort, { once: true });
-        if (signal.aborted) abort();
-      })
-    ]);
-  } catch (error) {
-    if (error instanceof PdfError || signal.aborted) throw error;
-    throw new PdfError(error.name === 'PasswordException' ? '不支持需要密码的 PDF，请换用可读取的文件' :
-      '无法读取这个 PDF，请检查文件是否完整，或换用可提取文字的文件');
-  } finally {
-    clearTimeout(timeout);
-    signal.removeEventListener('abort', abort);
+  let closed = false;
+  let failRead;
+  function close() {
+    if (closed) return;
+    closed = true;
+    signal.removeEventListener('abort', close);
     task?.destroy().catch(() => {});
-    worker?.destroy();
     port.terminate();
   }
+  const range = new PDFDataRangeTransport(file.size, data, true);
+  range.requestDataRange = (start, end) => file.slice(start, end).arrayBuffer().then(buffer => {
+    if (!closed) range.onDataRange(start, new Uint8Array(buffer));
+  }).catch(() => failRead?.(new PdfError('读取本机文件失败，请重新选择 PDF')));
+  signal.addEventListener('abort', close, { once: true });
+  async function run(work) {
+    if (closed) throw new PdfError('本机读取已结束，请重新选择 PDF');
+    let timer;
+    let abort;
+    try {
+      return await Promise.race([
+        new Promise((_, reject) => {
+          failRead = reject;
+          timer = setTimeout(() => reject(new PdfError('本次本机读取超时，请重新选择 PDF 或缩小处理范围')), 30000);
+          abort = () => reject(signal.reason);
+          signal.addEventListener('abort', abort, { once: true });
+        }),
+        work()
+      ]);
+    } catch (error) {
+      close();
+      if (error instanceof PdfError || signal.aborted) throw error;
+      throw new PdfError(error.name === 'PasswordException' ? '不支持需要密码的 PDF，请换用可读取的文件' :
+        '无法读取这个 PDF，请检查文件是否完整');
+    } finally {
+      clearTimeout(timer);
+      failRead = null;
+      signal.removeEventListener('abort', abort);
+    }
+  }
+  return run(async () => {
+    task = getDocument({
+      ...(data.byteLength === file.size ? { data } : { range, disableAutoFetch: true, disableStream: true }),
+      worker: PDFWorker.create({ port }), cMapUrl: `${location.origin}/pdfjs/cmaps/`,
+      standardFontDataUrl: `${location.origin}/pdfjs/standard_fonts/`,
+      useWorkerFetch: true, useWasm: false, stopAtErrors: true, verbosity: 0, maxImageSize: 16 * 1024 * 1024
+    });
+    const pdf = await task.promise;
+    return {
+      count: pdf.numPages,
+      name: file.name.replace(/[\\/\p{Cc}\p{Cf}\u2028\u2029]/gu, '_'),
+      excerpts(first, last) {
+        return run(async () => {
+          const pages = [];
+          for (let page = first; page <= last; page++) {
+            if (closed) break;
+            try {
+              const source = await pdf.getPage(page);
+              pages.push({ page, ...await excerptOf(source) });
+              source.cleanup();
+            } catch {
+              pages.push({ page, text: '', failed: true });
+            }
+          }
+          return pages;
+        });
+      },
+      render(number, canvas) {
+        return run(async () => {
+          const page = await pdf.getPage(number);
+          const base = page.getViewport({ scale: 1 });
+          const viewport = page.getViewport({ scale: Math.min(pdfLimits.figureSide / Math.max(base.width, base.height), 3) });
+          canvas.width = Math.ceil(viewport.width);
+          canvas.height = Math.ceil(viewport.height);
+          await page.render({ canvas, viewport, annotationMode: AnnotationMode.DISABLE }).promise;
+          page.cleanup();
+        });
+      }
+    };
+  });
 }

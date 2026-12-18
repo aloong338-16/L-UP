@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { once } from 'node:events';
 import { createApp } from '../server.mjs';
 import { firstChapters, sampleDiagnosis } from './custom-fixture.mjs';
-import { pdfReply } from './pdf-fixture.mjs';
+import { pdfReply, timingReply } from './pdf-fixture.mjs';
 
 export const sampleChapter = {
   goal: '判断一个分数表示多少个相等的部分。',
@@ -58,10 +58,11 @@ export async function simulate(endpoint, options) {
   }
   if (messages[0].content.startsWith('生成一章正文')) {
     if (model === 'interrupt') throw new DOMException('Synthetic timeout', 'TimeoutError');
-    const { chapter, excerpts } = JSON.parse(messages[1].content);
+    const input = JSON.parse(messages[1].content);
+    const { chapter, excerpts } = input;
     const material = structuredClone(sampleChapter);
     if (excerpts) {
-      const content = JSON.stringify(pdfReply(material, excerpts, model));
+      const content = JSON.stringify(input.figure ? timingReply(input) : pdfReply(material, excerpts, model));
       return Response.json({ choices: [{ message: { content } }], usage: { total_tokens: 90 } });
     }
     material.text = `「${chapter}」合成样例：${material.text}`;

@@ -907,8 +907,21 @@ export function study(db, version) {
   const mistakes = mistakesFor(db).filter(item => item.version === version);
   return { lessons: visible, published, progress, drafts, selfAssessments, stages, attempts, aiFeedback,
     notes, bookmarks, mistakes,
-    ...(pdfSource && { pdfSource: { name: pdfSource.name, pages: pdfSource.pages.filter(item => cited.has(item.page)) } }),
+    ...(pdfSource && { pdfSource: { name: pdfSource.name, pages: pdfSource.pages.filter(item => cited.has(item.page)),
+      ...(pdfSource.figure && cited.has(pdfSource.figure.page) ? { figure: pdfFigureInfo(pdfSource.figure) } : {}) } }),
     ...(webExcerpts && { webExcerpts }) };
+}
+
+function pdfFigureInfo({ page, png }) {
+  const header = Buffer.from(png.slice(0, 32), 'base64');
+  return { page, width: header.readUInt32BE(16), height: header.readUInt32BE(20) };
+}
+
+export function pdfFigure(db, version) {
+  const row = db.prepare(`SELECT json_extract(pdf, '$.figure.png') AS png
+    FROM generation_job WHERE version=? AND pdf IS NOT NULL`).get(version);
+  if (!row?.png) throw new Problem(404, '此版本没有本机图表');
+  return Buffer.from(row.png, 'base64');
 }
 
 function requirePublished(db, version, published) {
