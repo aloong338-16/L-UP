@@ -1,6 +1,6 @@
 import { DatabaseSync } from 'node:sqlite';
 import { readFileSync } from 'node:fs';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { trackRecordChange } from './learning-sync.mjs';
 import { codeDraftError, codeLanguages } from './public/code-draft.js';
 import { pdfLimits, pdfPage, pdfSections } from './public/pdf-scope.js';
@@ -44,6 +44,14 @@ function validateCodeCases(cases, path) {
       }
     }
   }
+}
+
+function validateOpenDraft(value, path) {
+  if (typeof value !== 'string' || !value.isWellFormed() || value.includes('\0') ||
+      value.length > 24000 || [...value].length > 12000) {
+    invalid(path, '开放题回答须为不超过 12000 个字符的有效文本');
+  }
+  return value;
 }
 
 export function fields(value, path, allowed) {
@@ -152,7 +160,8 @@ export function validateCourse(item, path, versions) {
     if (lesson.webRefs !== undefined) validateWebRefs(lesson, `${at} 网页引用`);
     if (q === undefined) continue;
     const code = q?.type === 'code';
-    fields(q, `${at} 练习`, code ? ['id', 'prompt', 'type', 'language', 'cases'] :
+    const open = q?.type === 'open';
+    fields(q, `${at} 练习`, code || open ? ['id', 'prompt', 'type', ...(code ? ['language', 'cases'] : ['rubric'])] :
       ['id', 'prompt', 'options', 'answer', 'explanation']);
     identifier(q.id, `${at}.exercise.id`, questions);
     text(q.prompt, `${at}.exercise.prompt`, 1000);
@@ -164,6 +173,10 @@ export function validateCourse(item, path, versions) {
         if (q.language !== 'c') invalid(`${at}.exercise.cases`, '当前仅 C 编程题支持判题用例');
         validateCodeCases(q.cases, `${at}.exercise.cases`);
       }
+      continue;
+    }
+    if (open) {
+      text(q.rubric, `${at}.exercise.rubric`, 5000);
       continue;
     }
     if (!Array.isArray(q.options) || q.options.length < 2 || q.options.length > 8) {
@@ -266,6 +279,17 @@ export function openLibrary(file, demo) {
           request TEXT, expires INTEGER, error TEXT,
           version TEXT UNIQUE REFERENCES course_version(id) ON DELETE CASCADE
         );
+        CREATE TABLE IF NOT EXISTS ai_feedback (
+          version TEXT NOT NULL REFERENCES course_version(id) ON DELETE CASCADE,
+          question TEXT NOT NULL,
+          fingerprint TEXT NOT NULL,
+          kind TEXT NOT NULL,
+          opinion TEXT NOT NULL,
+          local TEXT NOT NULL,
+          created INTEGER NOT NULL,
+          PRIMARY KEY (version, question, fingerprint)
+        );
+        CREATE INDEX IF NOT EXISTS ai_feedback_version ON ai_feedback(version, question, created);
       `);
       const attemptColumns = new Set(db.prepare('PRAGMA table_info(attempt)').all().map(column => column.name));
       if (!attemptColumns.has('event')) db.exec('ALTER TABLE attempt ADD COLUMN event TEXT; ALTER TABLE attempt ADD COLUMN sequence INTEGER');
@@ -308,7 +332,7 @@ export function listCourses(db, courseId = null) {
         WHERE s.version=v.id) AS referencesJson,
       pub.source, pub.published, p.value,
       (SELECT max(updated) FROM state WHERE version=v.id) AS updated, (SELECT count(*) FROM state d
-        WHERE d.version=v.id AND d.resource!='progress' AND d.value!='null') AS drafts
+        WHERE d.version=v.id AND d.resource LIKE 'drafts/%' AND d.value!='null') AS drafts
     FROM course_version v LEFT JOIN state p ON p.version=v.id AND p.resource='progress'
     LEFT JOIN publication pub ON pub.version=v.id
     WHERE ? IS NULL OR v.course=?
@@ -347,12 +371,14 @@ export function deleteCourse(db, course, body) {
     const clearPasses = db.prepare('DELETE FROM pass_record WHERE version=?');
     const clearAttempts = db.prepare('DELETE FROM attempt WHERE version=?');
     const clearState = db.prepare('DELETE FROM state WHERE version=?');
+    const clearFeedback = db.prepare('DELETE FROM ai_feedback WHERE version=?');
     const clearPublication = db.prepare('DELETE FROM publication WHERE version=?');
     const remove = db.prepare('DELETE FROM course_version WHERE course=? AND id=?');
     for (const { id } of selected) {
       clearPasses.run(id);
       clearAttempts.run(id);
       clearState.run(id);
+      clearFeedback.run(id);
       clearPublication.run(id);
       remove.run(course, id);
     }
@@ -437,6 +463,119 @@ function versionFor(db, version) {
   return { lessons: JSON.parse(row.lessons), published: row.published };
 }
 
+function feedbackFingerprint(value) {
+  return createHash('sha256').update(JSON.stringify(value)).digest('hex');
+}
+
+function feedbackText(value, path, max) {
+  if (typeof value !== 'string' || !value.isWellFormed() || value.includes('\0') ||
+      value.length > max * 2 || [...value].length > max) {
+    throw new Problem(400, `${path}：需要有效文本，最多 ${max} 个字符`);
+  }
+  return value;
+}
+
+export function prepareFeedback(db, body) {
+  if (!body || typeof body !== 'object' || Array.isArray(body)) throw new Problem(400, '批改请求无效');
+  const version = body.version;
+  const question = body.question;
+  if (typeof version !== 'string' || !/^[A-Za-z0-9_-]{1,64}$/.test(version) ||
+      typeof question !== 'string' || !/^[A-Za-z0-9_-]{1,64}$/.test(question) ||
+      !Number.isSafeInteger(body.published) || body.published < 1) {
+    throw new Problem(400, '批改请求缺少课程版本或题目');
+  }
+  const { lessons, published } = versionFor(db, version);
+  if (body.published !== published) throw new Problem(410, '原课程版本已重新导入或学习记录已替换，请重新打开');
+  const lesson = lessons.find(item => item.exercise?.id === question);
+  if (!lesson) throw new Problem(404, '题目不属于此课程版本');
+  const exercise = lesson.exercise;
+  const submission = body.submission;
+  if (!submission || typeof submission !== 'object' || Array.isArray(submission)) {
+    throw new Problem(400, '缺少本次作答');
+  }
+  if (exercise.type === 'code') {
+    if (!Number.isSafeInteger(submission.revision) || submission.revision < 1) {
+      throw new Problem(400, '请先保存当前代码草稿');
+    }
+    const draft = readState(db, version, `drafts/${question}`);
+    if (draft.revision !== submission.revision || typeof draft.value !== 'string' || !draft.value.trim()) {
+      throw new Problem(409, '代码草稿已变化，请重新打开题目');
+    }
+    const local = body.local;
+    if (!local || typeof local !== 'object' || Array.isArray(local) ||
+        !['judge', 'compile-error', 'compile-limit'].includes(local.kind)) {
+      throw new Problem(400, '缺少本地判题结果');
+    }
+    const normalizedLocal = local.kind === 'judge' ? { kind: 'judge', passed: Boolean(local.passed) } :
+      { kind: local.kind, reason: feedbackText(String(local.reason ?? ''), '本地结果', 80) };
+    const payload = {
+      version, question, kind: 'code', prompt: exercise.prompt, language: exercise.language,
+      code: draft.value, local: normalizedLocal
+    };
+    return {
+      version, question, kind: 'code', fingerprint: feedbackFingerprint(payload),
+      input: JSON.stringify({ question: exercise.prompt, language: exercise.language,
+        code: draft.value, local: normalizedLocal }),
+      local: normalizedLocal
+    };
+  }
+  if (exercise.type === 'open') {
+    if (!Number.isSafeInteger(submission.revision) || submission.revision < 1) {
+      throw new Problem(400, '请先保存开放题回答');
+    }
+    const draft = readState(db, version, `drafts/${question}`);
+    if (draft.revision !== submission.revision || typeof draft.value !== 'string' || !draft.value.trim()) {
+      throw new Problem(409, '开放题回答已变化，请重新打开题目');
+    }
+    const self = readState(db, version, `self/${question}`);
+    const normalizedLocal = { kind: 'self', assessed: Boolean(self.value) };
+    const payload = {
+      version, question, kind: 'open', prompt: exercise.prompt, rubric: exercise.rubric,
+      answer: draft.value, local: normalizedLocal
+    };
+    return {
+      version, question, kind: 'open', fingerprint: feedbackFingerprint(payload),
+      input: JSON.stringify({ question: exercise.prompt, rubric: exercise.rubric,
+        answer: draft.value, local: normalizedLocal }),
+      local: normalizedLocal
+    };
+  }
+  const choice = submission.choice;
+  if (!Number.isInteger(choice) || choice < 0 || choice >= exercise.options?.length) {
+    throw new Problem(400, '选项无效');
+  }
+  const attempt = db.prepare(`SELECT revision, choice, correct FROM attempt
+    WHERE version=? AND question=? AND revision=?`).get(version, question, submission.attempt);
+  if (!attempt || attempt.choice !== choice) throw new Problem(409, '找不到对应的本地提交，请刷新题目');
+  const normalizedLocal = { kind: 'objective', correct: Boolean(attempt.correct) };
+  const payload = {
+    version, question, kind: 'objective', prompt: exercise.prompt,
+    options: exercise.options, choice, local: normalizedLocal
+  };
+  return {
+    version, question, kind: 'objective', fingerprint: feedbackFingerprint(payload),
+    input: JSON.stringify({ question: exercise.prompt, options: exercise.options,
+      selected: exercise.options[choice], local: normalizedLocal }),
+    local: normalizedLocal
+  };
+}
+
+export function findFeedback(db, prepared, cached = true) {
+  const row = db.prepare(`SELECT question, fingerprint, kind, opinion, local, created
+    FROM ai_feedback WHERE version=? AND question=? AND fingerprint=?`)
+    .get(prepared.version, prepared.question, prepared.fingerprint);
+  return row && { ...row, local: JSON.parse(row.local), ...(cached && { cached: true }) };
+}
+
+export function saveFeedback(db, prepared, opinion) {
+  db.prepare(`INSERT OR IGNORE INTO ai_feedback
+    (version, question, fingerprint, kind, opinion, local, created)
+    VALUES (?, ?, ?, ?, ?, ?, ?)`)
+    .run(prepared.version, prepared.question, prepared.fingerprint, prepared.kind,
+      opinion, JSON.stringify(prepared.local), Date.now());
+  return findFeedback(db, prepared, false);
+}
+
 function readState(db, version, resource) {
   const row = db.prepare('SELECT revision, value FROM state WHERE version=? AND resource=?')
     .get(version, resource);
@@ -461,7 +600,7 @@ export function stagesFor(lessons) {
 function assessment(db, version, lessons) {
   const stages = stagesFor(lessons);
   if (!stages.length) return { stages, attempts: [] };
-  const attempts = db.prepare(`SELECT question, choice, correct, submitted, stage, rule FROM attempt
+  const attempts = db.prepare(`SELECT question, revision, choice, correct, submitted, stage, rule FROM attempt
     WHERE version=? ORDER BY rowid`).all(version).map(a => ({ ...a, correct: Boolean(a.correct) }));
   const correct = new Set(attempts.filter(a => a.correct).map(a => a.question));
   const passes = db.prepare('SELECT stage, passed FROM pass_record WHERE version=? AND rule=?').all(version, rule);
@@ -502,7 +641,13 @@ export function study(db, version) {
   const web = webIds.size && db.prepare('SELECT web FROM generation_job WHERE version=?').get(version)?.web;
   const webExcerpts = web && JSON.parse(web).excerpts.filter(item => webIds.has(item.id))
     .map(({ id, text, truncated }) => ({ id, text, truncated }));
-  return { lessons: visible, published, progress, drafts, stages, attempts,
+  const selfAssessments = Object.fromEntries(visible.filter(item => item.exercise?.type === 'open')
+    .map(({ exercise }) => [exercise.id, readState(db, version, `self/${exercise.id}`)]));
+  const aiFeedback = db.prepare(`SELECT question, fingerprint, kind, opinion, local, created
+    FROM ai_feedback WHERE version=? ORDER BY created`).all(version).map(row => ({
+      ...row, local: JSON.parse(row.local)
+    }));
+  return { lessons: visible, published, progress, drafts, selfAssessments, stages, attempts, aiFeedback,
     ...(pdfSource && { pdfSource: { name: pdfSource.name, pages: pdfSource.pages.filter(item => cited.has(item.page)) } }),
     ...(webExcerpts && { webExcerpts }) };
 }
@@ -531,12 +676,22 @@ export function codeSnapshot(db, version, question, stamp, revision) {
 }
 
 export function validateStudyValue(lessons, resource, value) {
+  if (resource.startsWith('self/')) {
+    const lesson = lessons.find(item => item.exercise && `self/${item.exercise.id}` === resource);
+    if (!lesson || lesson.exercise.type !== 'open') throw new Problem(404, '题目不属于此课程版本');
+    if (typeof value !== 'boolean') throw new Problem(400, '开放题自评状态无效');
+    return value;
+  }
   if (resource !== 'progress') {
     const lesson = lessons.find(item => item.exercise && `drafts/${item.exercise.id}` === resource);
     if (!lesson) throw new Problem(404, '题目不属于此课程版本');
     if (lesson.exercise.type === 'code') {
       const error = codeDraftError(value);
       if (error) throw new Problem(400, error);
+      return value === '' ? null : value;
+    }
+    if (lesson.exercise.type === 'open') {
+      validateOpenDraft(value, resource);
       return value === '' ? null : value;
     }
     if (!Number.isInteger(value) || value < 0 || value >= lesson.exercise.options.length) {
@@ -570,7 +725,8 @@ export function save(db, version, resource, body) {
     }
     const value = validateStudyValue(lessons, resource, body.value);
     const ids = resource === 'progress' ? [value.lesson, ...value.read] :
-      [lessons.find(l => l.exercise && `drafts/${l.exercise.id}` === resource).id];
+      [lessons.find(l => l.exercise && (`drafts/${l.exercise.id}` === resource ||
+        `self/${l.exercise.id}` === resource)).id];
     checkUnlocked(db, version, lessons, ids);
     const current = readState(db, version, resource);
     if (current.revision !== body.revision) {

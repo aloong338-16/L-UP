@@ -1,0 +1,45 @@
+{
+  "course": "m10-synthetic",
+  "version": "m10-synthetic-1",
+  "title": "M10 合成批改课",
+  "lessons": [
+    {
+      "id": "choice",
+      "title": "客观题",
+      "text": "选择一个答案后提交。",
+      "exercise": {
+        "id": "choice-q",
+        "prompt": "2 + 2 等于几？",
+        "options": ["3", "4", "5"],
+        "answer": 1,
+        "explanation": "把两个和两个相加得到四。"
+      }
+    },
+    {
+      "id": "code",
+      "title": "编程题",
+      "text": "检查本地判题与 AI 意见是否分开。",
+      "exercise": {
+        "id": "code-q",
+        "type": "code",
+        "language": "c",
+        "prompt": "输出 4。",
+        "cases": {
+          "samples": [{ "input": "", "output": "4\n" }],
+          "hidden": [{ "input": "PRIVATE-CASE", "output": "4\n" }]
+        }
+      }
+    },
+    {
+      "id": "open",
+      "title": "开放题",
+      "text": "先写回答，再对照评分要点自评。",
+      "exercise": {
+        "id": "open-q",
+        "type": "open",
+        "prompt": "请说明为什么要先保存草稿。",
+        "rubric": "提到可恢复、可重试，并区分草稿与提交。"
+      }
+    }
+  ]
+}

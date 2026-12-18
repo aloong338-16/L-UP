@@ -2,7 +2,7 @@ import { openPublisher } from './publisher.js';
 import { escape, icon, request } from './shared.js';
 import { codeDraftError, codeLanguages, codeLimit } from './code-draft.js';
 import { renderRoutes } from './routes.js';
-import { renderAI, explainLesson } from './ai.js';
+import { blocked, renderAI, explainLesson } from './ai.js';
 import { renderGeneration } from './generation.js';
 import { openPackExport, openPackImport } from './transfer.js';
 import { renderPdfSources } from './pdf-course.js';
@@ -198,8 +198,10 @@ function newSession(id, data) {
   progress.value ??= { lesson: data.lessons[0].id, point: 'text', offset: 0, read: [] };
   const resources = new Map([['progress', progress]]);
   for (const [q, draft] of Object.entries(data.drafts)) resources.set(`drafts/${q}`, draft);
+  for (const [q, state] of Object.entries(data.selfAssessments ?? {})) resources.set(`self/${q}`, state);
   return {
-    ...data, id, resources, dirty: new Set(), url: `${base(demo)}/versions/${id}/`,
+    ...data, id, selfAssessments: data.selfAssessments ?? {}, aiFeedback: data.aiFeedback ?? [],
+    resources, dirty: new Set(), url: `${base(demo)}/versions/${id}/`,
     get current() { return this.lessons.find(item => item.id === progress.value.lesson); }
   };
 }
@@ -239,6 +241,95 @@ function stageStatus(stage) {
 
 const letter = choice => String.fromCharCode(65 + choice);
 
+function latestFeedback(question, kind) {
+  return session.aiFeedback.filter(item => item.question === question && (!kind || item.kind === kind))
+    .at(-1);
+}
+
+function feedbackAction(exercise, kind, state = null) {
+  if (demo) return '';
+  if (kind === 'code' && (!state?.result ||
+      !['judge', 'compile-error', 'compile-limit'].includes(state.result.kind))) return '';
+  const feedback = state?.feedback ?? latestFeedback(exercise.id, kind);
+  if (feedback) return `<div class="ai-opinion" role="status"><strong>${icon('message-circle-heart')}AI 意见</strong>
+    <div>${escape(feedback.opinion)}</div>${feedback.cached ? '<small>已复用相同作答的意见，未新增模型调用</small>' : ''}</div>`;
+  const busy = session.feedbackPending === exercise.id;
+  return `<button class="secondary ai-feedback" data-feedback="${escape(exercise.id)}" ${busy ? 'disabled' : ''}>
+    ${icon(busy ? 'loader-circle' : 'message-circle-heart')}${busy ? '点评中…' : '请求 AI 点评'}</button>`;
+}
+
+async function requestFeedback(exercise, submission, local, auto = false) {
+  if (demo || !exercise) return null;
+  const owner = session;
+  if (!session.ai) session.ai = await request('/api/ai');
+  const reason = blocked(session.ai, 'general');
+  if (reason) {
+    if (!auto) {
+      alertBox.textContent = `${reason}，本地判定不受影响。`;
+      alertBox.hidden = false;
+    }
+    return null;
+  }
+  if (!auto && !window.confirm(`将向 ${session.ai.roles.general.provider} · ${session.ai.roles.general.model} 发送本题必要内容，计 1 次，可能产生费用。确认请求 AI 点评？`)) {
+    return null;
+  }
+  session.feedbackPending = exercise.id;
+  if (exercise.type !== 'code') {
+    renderStudy();
+    lucide.createIcons();
+  }
+  try {
+    const response = await request('/api/ai/general/feedback', {
+      revision: session.ai.revision, confirm: true, id: crypto.randomUUID(),
+      version: session.id, question: exercise.id, published: session.published,
+      submission, local
+    }, 'POST', 25000);
+    if (owner !== session) return response;
+    if (exercise.type === 'code' && session.codeAction?.question === exercise.id) {
+      session.codeAction.feedback = response;
+    } else {
+      session.aiFeedback = [...session.aiFeedback.filter(item =>
+        !(item.question === exercise.id && item.fingerprint === response.fingerprint)), response];
+    }
+    session.ai = await request('/api/ai');
+    return response;
+  } catch (error) {
+    if (!auto) {
+      alertBox.textContent = error.status ? error.message : '无法确认 AI 点评结果，请刷新核对用量。';
+      alertBox.hidden = false;
+    }
+    return null;
+  } finally {
+    owner.feedbackPending = null;
+    if (owner === session) {
+      renderStudy();
+      lucide.createIcons();
+    }
+  }
+}
+
+async function askFeedback() {
+  const exercise = session.current.exercise;
+  if (!exercise) return;
+  if (exercise.type === 'code') {
+    const state = session.codeAction;
+    if (!state?.result || state.result.kind === 'pending') return;
+    return requestFeedback(exercise, { revision: session.drafts[exercise.id].revision },
+      state.result.kind === 'judge' ? { kind: 'judge', passed: state.result.passed } :
+        { kind: state.result.kind, reason: state.result.reason ?? state.result.diagnostics?.slice(0, 80) ?? '' });
+  }
+  if (exercise.type === 'open') {
+    const draft = session.drafts[exercise.id];
+    if (typeof draft.value !== 'string' || !draft.value.trim()) return;
+    return requestFeedback(exercise, { revision: draft.revision },
+      { kind: 'self', assessed: Boolean(session.selfAssessments[exercise.id]?.value) });
+  }
+  const last = session.attempts.filter(a => a.question === exercise.id).at(-1);
+  if (!last) return;
+  return requestFeedback(exercise, { attempt: last.revision, choice: last.choice },
+    { kind: 'objective', correct: Boolean(last.correct) });
+}
+
 function grading(exercise, choice, history) {
   const last = history.at(-1);
   return `<div class="submit-row">
@@ -255,12 +346,29 @@ function grading(exercise, choice, history) {
     ${last.correct ? '' : `<div>“${escape(exercise.options[last.choice])}”不正确，可重新选择后提交。</div>`}
     ${exercise.explanation ? `<div>解析：${escape(exercise.explanation)}</div>` :
       !last.correct ? `<div>复习要点：${escape(session.current.title)}</div>` : ''}
+    <div class="ai-feedback-row">${feedbackAction(exercise, 'objective')}</div>
   </div>` : ''}`;
 }
 
 function renderExercise(exercise, refs) {
   if (!exercise) return '';
   const value = session.drafts[exercise.id].value;
+  if (exercise.type === 'open') {
+    const self = Boolean(session.selfAssessments[exercise.id]?.value);
+    const hasAnswer = typeof value === 'string' && value.trim();
+    return `<section data-point="exercise">
+      <h3>开放题 <small id="draft">${hasAnswer ? '草稿 · 未提交' : '仅保存草稿'}</small></h3>
+      <p id="open-prompt">${escape(exercise.prompt)}</p>
+      <label class="open-answer"><span>我的回答</span><textarea id="open-answer" rows="8" maxlength="12000"
+        aria-describedby="open-prompt"></textarea></label>
+      <div class="self-assess">
+        <strong>自评要点</strong><p>${escape(exercise.rubric)}</p>
+        <button class="secondary" id="self-assess" aria-pressed="${self}">${icon(self ? 'circle-check' : 'check')}${self ? '已完成自评' : '完成自评'}</button>
+      </div>
+      ${hasAnswer ? `<div class="ai-feedback-row">${feedbackAction(exercise, 'open')}</div>` : ''}
+      ${refs ? webCitations(refs.exercise, refs) : ''}
+    </section>`;
+  }
   if (exercise.type === 'code') {
     const { label, filename } = codeLanguages[exercise.language];
     const runnable = Boolean(session.codeAvailable && exercise.samples?.length);
@@ -334,12 +442,16 @@ function updateCodeControls() {
   box.innerHTML = !result ? '' :
     result.kind === 'pending' ? '<strong>正在运行…</strong>' :
     result.kind === 'error' ? `<strong>${escape(result.message)}</strong>` :
-    result.kind === 'compile-error' ? `<strong>编译错误</strong><pre>${codeText(result.diagnostics)}</pre>` :
-    result.kind === 'compile-limit' ? `<strong>编译未完成：${escape(codeLimits[result.reason])}</strong>` :
-    result.kind === 'judge' ? `<strong>判题结果：${result.passed ? '通过' : '未通过'}</strong>` :
+    result.kind === 'compile-error' ? `<strong>编译错误</strong><pre>${codeText(result.diagnostics)}</pre>
+      <div class="ai-feedback-row">${feedbackAction(q, 'code', state)}</div>` :
+    result.kind === 'compile-limit' ? `<strong>编译未完成：${escape(codeLimits[result.reason])}</strong>
+      <div class="ai-feedback-row">${feedbackAction(q, 'code', state)}</div>` :
+    result.kind === 'judge' ? `<strong>判题结果：${result.passed ? '通过' : '未通过'}</strong>
+      <div class="ai-feedback-row">${feedbackAction(q, 'code', state)}</div>` :
     result.reason ? `<strong>样例运行失败：${escape(codeLimits[result.reason])}</strong>` :
     `<strong>样例输出${result.exitCode === 0 ? '' : `（退出码 ${escape(result.exitCode)}）`}</strong><pre>${codeText(result.stdout)}</pre>
-      ${result.stderr ? `<small>标准错误</small><pre>${codeText(result.stderr)}</pre>` : ''}`;
+      ${result.stderr ? `<small>标准错误</small><pre>${codeText(result.stderr)}</pre>` : ''}
+      <div class="ai-feedback-row">${feedbackAction(q, 'code', state)}</div>`;
 }
 
 async function runCode(mode) {
@@ -359,6 +471,11 @@ async function runCode(mode) {
     state.value = draft.value;
     const body = { published: s.published, revision: draft.revision, ...(mode === 'sample' && { sample }) };
     state.result = await request(`${s.url}code/${question.id}/${mode}`, body, 'POST', 35000);
+    if (mode === 'judge' && s.ai?.review && session === s) {
+      await requestFeedback(question, { revision: draft.revision },
+        state.result.kind === 'judge' ? { kind: 'judge', passed: state.result.passed } :
+          { kind: state.result.kind, reason: state.result.reason ?? state.result.diagnostics?.slice(0, 80) ?? '' }, true);
+    }
   } catch (error) {
     state.result = { kind: 'error', message: error.status ? error.message : '无法取得运行结果，请重试' };
   } finally {
@@ -434,6 +551,9 @@ function renderStudy() {
     if (session.codeAction?.question === exercise.id && session.codeAction.mode === 'sample' && page.querySelector('#code-sample'))
       page.querySelector('#code-sample').value = String(session.codeAction.sample);
     updateCodeControls();
+  } else if (exercise?.type === 'open') {
+    const editor = page.querySelector('#open-answer');
+    editor.value = drafts[exercise.id].value ?? '';
   }
   const selected = page.querySelector('.chapters .selected');
   const aside = page.querySelector('aside');
@@ -604,10 +724,16 @@ async function submitAnswer() {
     }, 'POST');
     // Another window may have moved the reader while this question was open.
     session = newSession(s.id, { ...data, progress: s.progress });
+    session.ai = s.ai;
     alertBox.hidden = true;
     renderStudy();
     lucide.createIcons();
     page.querySelector('.assessment').scrollIntoView({ block: 'nearest' });
+    const latest = session.attempts.filter(a => a.question === q.id).at(-1);
+    if (session.ai?.review && latest) {
+      await requestFeedback(q, { attempt: latest.revision, choice: latest.choice },
+        { kind: 'objective', correct: Boolean(latest.correct) }, true);
+    }
   } catch (error) {
     if ([404, 410].includes(error.status)) {
       s.error = { gone: true };
@@ -649,12 +775,14 @@ async function navigate(target, nextDemo = demo, notice = '', makeup = false) {
     const source = path ? `/api/routes/${path[1]}` : base(nextDemo);
     if (path?.[2] && !course) throw Object.assign(new Error('课程已删除，请重新查看路线'), { status: 404 });
     const data = course && await request(`${source}/versions/${course.id}/study`);
+    const studyAI = course && !nextDemo ? await request('/api/ai') : null;
     demo = nextDemo;
     courses = nextCourses;
     routeId = catalog ? (catalog.routes.find(r => r.id === path[1]) ?? catalog.routes[0])?.id : path?.[1];
     view = course ? 'study' : catalog ? 'routes' : generation ? 'generate' : ai ? 'ai' :
       web ? (target === 'web/settings' ? 'web-settings' : 'web') : target === 'library' ? 'library' : 'home';
     session = course ? newSession(course.id, data) : null;
+    if (session) session.ai = studyAI;
     retry = null;
     alertBox.hidden = true;
     renderHeader();
@@ -738,6 +866,18 @@ document.addEventListener('click', event => {
     source.querySelector('summary').focus({ preventScroll: true });
     source.scrollIntoView({ block: 'nearest' });
   }
+  else if (button.dataset.feedback) askFeedback();
+  else if (button.id === 'self-assess') {
+    const q = session.current.exercise;
+    const key = `self/${q.id}`;
+    const state = session.resources.get(key);
+    state.value = !Boolean(state.value);
+    session.selfAssessments[q.id] = state;
+    session.dirty.add(key);
+    flush(session);
+    renderStudy();
+    lucide.createIcons();
+  }
   else if (button.id === 'submit-answer') submitAnswer();
   else if (button.id === 'code-run' || button.id === 'code-judge') runCode(button.id === 'code-run' ? 'sample' : 'judge');
   else if (button.id === 'explain') explainLesson(session.current.text, navigate);
@@ -809,8 +949,8 @@ function editCodeIndent(event) {
 page.addEventListener('keydown', editCodeIndent);
 
 page.addEventListener('input', event => {
-  if (event.target.id !== 'code' || switching) return;
-  updateCodeSize(event.target.value);
+  if (!['code', 'open-answer'].includes(event.target.id) || switching) return;
+  if (event.target.id === 'code') updateCodeSize(event.target.value);
   editDraft(event.target.value);
   if (!session.codeAction?.pending) session.codeAction = null;
   updateCodeControls();

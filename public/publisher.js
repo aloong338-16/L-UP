@@ -26,10 +26,14 @@ lessons.addEventListener('change', event => {
   if (event.target.name !== 'exerciseType') return;
   const lesson = event.target.closest('.lesson-fields');
   const choiceFields = lesson.querySelector('.choice-fields');
+  const openFields = lesson.querySelector('.open-fields');
   const codeFields = lesson.querySelector('.code-fields');
   const isCode = event.target.value === 'code';
-  choiceFields.hidden = choiceFields.disabled = lesson.elements.prompt.required = isCode;
+  const isOpen = event.target.value === 'open';
+  choiceFields.hidden = choiceFields.disabled = isCode || isOpen;
+  openFields.hidden = openFields.disabled = !isOpen;
   codeFields.hidden = codeFields.disabled = !isCode;
+  lesson.elements.prompt.required = isCode || isOpen;
 });
 
 lessons.addEventListener('input', event => {
@@ -75,11 +79,13 @@ function courseData() {
     title: title.value.trim(), category: category.value.trim() || undefined,
     course: course.value, version: version.value,
     lessons: [...lessons.children].map((item, i) => {
-      const { heading, text, example, note, exerciseType, language, prompt, options, answer, explanation, newStage } = item.elements;
+      const { heading, text, example, note, exerciseType, language, rubric, prompt, options, answer, explanation, newStage } = item.elements;
       const question = { id: `q-${i + 1}`, prompt: prompt.value.trim() };
       let exercise;
       if (exerciseType.value === 'code') {
         exercise = { ...question, type: 'code', language: language.value };
+      } else if (exerciseType.value === 'open') {
+        exercise = { ...question, type: 'open', rubric: rubric.value.trim() };
       } else if (prompt.value || options.value || explanation.value) {
         exercise = {
           ...question, options: choices(options),

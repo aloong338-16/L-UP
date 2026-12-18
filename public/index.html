@@ -87,9 +87,13 @@
         <label>题型
           <select name="exerciseType">
             <option value="choice">单选题</option>
+            <option value="open">开放题（自评）</option>
             <option value="code">编程题（仅保存草稿）</option>
           </select>
         </label>
+        <fieldset class="open-fields" hidden disabled>
+          <label>评分要点<textarea name="rubric" rows="3" maxlength="5000"></textarea></label>
+        </fieldset>
         <fieldset class="code-fields" hidden disabled>
           <label>编程语言
             <select name="language" required><option value="">请选择</option></select>

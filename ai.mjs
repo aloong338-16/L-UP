@@ -1,4 +1,6 @@
-import { fields, Problem, text, transaction } from './library.mjs';
+import {
+  fields, findFeedback, prepareFeedback, Problem, saveFeedback, text, transaction
+} from './library.mjs';
 import { createVault } from './vault.mjs';
 import { aiEndpoints } from './public/ai-endpoints.js';
 import { finishGeneration, parseGeneration, reserveGeneration } from './generation.mjs';
@@ -8,6 +10,7 @@ const limitMessage = '今日调用已达上限，请调整限额或明天再试'
 const conflict = '配置已变更，请刷新并重新确认接收方';
 const probe = '仅回复 OK';
 const instruction = '请用简短、易懂的中文讲解用户提供的内容。不要联网检索。';
+const feedbackInstruction = '请根据题目、学习者作答和本地判定，给出简短、具体、可行动的中文点评。只评价作答，不修改本地判定，不虚构隐藏测试或未提供的事实。';
 
 function address(value, path) {
   const raw = text(value, path, 512).trim();
@@ -112,9 +115,10 @@ export function createAI(db, { testing, mock, vault = createVault(!testing && pr
     initExternalPolicy(db);
     db.exec(`
     CREATE TABLE IF NOT EXISTS ai_policy (
-      id INTEGER PRIMARY KEY CHECK(id=1), revision INTEGER NOT NULL, enabled INTEGER NOT NULL, daily INTEGER NOT NULL
+      id INTEGER PRIMARY KEY CHECK(id=1), revision INTEGER NOT NULL, enabled INTEGER NOT NULL,
+      daily INTEGER NOT NULL, review INTEGER NOT NULL DEFAULT 0
     );
-    INSERT OR IGNORE INTO ai_policy VALUES(1,0,0,10);
+    INSERT OR IGNORE INTO ai_policy (id,revision,enabled,daily,review) VALUES(1,0,0,10,0);
     CREATE TABLE IF NOT EXISTS ai_role (
       role TEXT PRIMARY KEY, provider TEXT NOT NULL, model TEXT NOT NULL, endpoint TEXT NOT NULL,
       canSearch INTEGER NOT NULL, reference TEXT NOT NULL, protected BLOB, modelsEndpoint TEXT NOT NULL DEFAULT ''
@@ -124,12 +128,25 @@ export function createAI(db, { testing, mock, vault = createVault(!testing && pr
       provider TEXT NOT NULL, model TEXT NOT NULL, action TEXT NOT NULL, status TEXT NOT NULL, tokens INTEGER
     );
     CREATE INDEX IF NOT EXISTS usage_day ON usage_event(day);
+    CREATE TABLE IF NOT EXISTS ai_feedback (
+      version TEXT NOT NULL,
+      question TEXT NOT NULL,
+      fingerprint TEXT NOT NULL,
+      kind TEXT NOT NULL,
+      opinion TEXT NOT NULL,
+      local TEXT NOT NULL,
+      created INTEGER NOT NULL,
+      PRIMARY KEY (version, question, fingerprint)
+    );
     `);
+    if (!db.prepare('PRAGMA table_info(ai_policy)').all().some(column => column.name === 'review')) {
+      db.exec('ALTER TABLE ai_policy ADD COLUMN review INTEGER NOT NULL DEFAULT 0');
+    }
     if (!db.prepare('PRAGMA table_info(ai_role)').all().some(column => column.name === 'modelsEndpoint')) {
       db.exec("ALTER TABLE ai_role ADD COLUMN modelsEndpoint TEXT NOT NULL DEFAULT ''");
     }
   });
-  const policy = () => db.prepare('SELECT revision,enabled,daily FROM ai_policy').get();
+  const policy = () => db.prepare('SELECT revision,enabled,daily,review FROM ai_policy').get();
   const config = role => db.prepare('SELECT * FROM ai_role WHERE role=?').get(role);
   const count = day => db.prepare('SELECT COUNT(*) AS used FROM usage_event WHERE day=?').get(day).used;
   function check(revision) {
@@ -138,7 +155,7 @@ export function createAI(db, { testing, mock, vault = createVault(!testing && pr
     return current;
   }
   function snapshot() {
-    const { revision, enabled, daily } = policy();
+    const { revision, enabled, daily, review } = policy();
     const day = localDay();
     const roles = {};
     for (const row of db.prepare('SELECT * FROM ai_role').all()) {
@@ -149,19 +166,22 @@ export function createAI(db, { testing, mock, vault = createVault(!testing && pr
     }
     const recent = db.prepare(`SELECT started, role, provider, model, action, status, tokens
       FROM usage_event ORDER BY rowid DESC LIMIT 10`).all();
-    return { revision, enabled: Boolean(enabled), external: externalAllowed(db), daily, roles, day, used: count(day), recent,
-      windows: vault.windows, simulated: testing, probe, instruction };
+    return { revision, enabled: Boolean(enabled), external: externalAllowed(db), daily, review: Boolean(review),
+      roles, day, used: count(day), recent, windows: vault.windows, simulated: testing, probe, instruction };
   }
 
   async function update(role, method, body) {
     if (role === 'policy') {
-      fields(body, '调用设置', ['revision', 'daily', 'enabled']);
-      if (typeof body.enabled !== 'boolean' || !Number.isInteger(body.daily) || body.daily < 0 || body.daily > 1000) {
+      fields(body, '调用设置', ['revision', 'daily', 'enabled', 'review']);
+      if (typeof body.enabled !== 'boolean' || !Number.isInteger(body.daily) || body.daily < 0 || body.daily > 1000 ||
+          (body.review !== undefined && typeof body.review !== 'boolean')) {
         throw new Problem(400, '每日上限须为 0 至 1000 的整数，并指定是否允许调用');
       }
       transaction(db, () => {
         check(body.revision);
-        db.prepare('UPDATE ai_policy SET enabled=?, daily=?, revision=revision+1').run(Number(body.enabled), body.daily);
+        const current = policy();
+        db.prepare('UPDATE ai_policy SET enabled=?, daily=?, review=?, revision=revision+1')
+          .run(Number(body.enabled), body.daily, Number(body.review ?? current.review));
       });
     } else {
       const remove = method === 'DELETE';
@@ -194,15 +214,23 @@ export function createAI(db, { testing, mock, vault = createVault(!testing && pr
 
   async function invoke(role, action, body) {
     const explain = action === 'explain';
+    const feedback = action === 'feedback';
     const listing = action === 'models';
     const generating = ['diagnosis', 'outline', 'chapter', 'pdf-chapter', 'web-chapter'].includes(action);
-    fields(body, '调用', ['revision', 'confirm', 'id', ...(generating ? ['job', 'jobRevision'] : explain ? ['input'] : ['draft'])]);
+    fields(body, '调用', ['revision', 'confirm', 'id',
+      ...(generating ? ['job', 'jobRevision'] : explain ? ['input'] :
+        feedback ? ['version', 'question', 'published', 'submission', 'local'] : ['draft'])]);
     if (body.confirm !== true || typeof body.id !== 'string' || !/^[a-f0-9-]{36}$/.test(body.id)) {
       throw new Problem(400, '请确认本次发送');
     }
     if (explain && role !== 'general') throw new Problem(400, '仅通用 AI 可讲解');
     if (generating && role !== 'general') throw new Problem(400, '仅通用 AI 可生成课程');
-    const input = explain ? text(body.input, '讲解内容', 2000) : probe;
+    if (feedback && role !== 'general') throw new Problem(400, '仅通用 AI 可批改');
+    const prepared = feedback ? prepareFeedback(db, body) : null;
+    if (prepared) check(body.revision);
+    const cached = prepared && findFeedback(db, prepared);
+    if (cached) return { ...cached, tokens: null };
+    const input = explain ? text(body.input, '讲解内容', 2000) : prepared?.input ?? probe;
     function authorize() {
       const current = check(body.revision);
       if (!externalAllowed(db)) throw new Problem(403, '已关闭所有外部调用');
@@ -228,7 +256,8 @@ export function createAI(db, { testing, mock, vault = createVault(!testing && pr
     let failure;
     let result;
     try {
-      const messages = explain || generating ? [{ role: 'system', content: generation?.instruction ?? instruction }] : [];
+      const messages = explain || generating || feedback ?
+        [{ role: 'system', content: generation?.instruction ?? (feedback ? feedbackInstruction : instruction) }] : [];
       messages.push({ role: 'user', content: generation?.input ?? input });
       const send = testing ? mock : fetch;
       const response = listing ? await send(row.modelsEndpoint, {
@@ -238,7 +267,8 @@ export function createAI(db, { testing, mock, vault = createVault(!testing && pr
         method: 'POST', signal, redirect: 'manual',
         headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
         body: JSON.stringify({ model: row.model, messages,
-          max_tokens: generating ? (action.endsWith('chapter') ? 5000 : 1200) : explain ? 800 : 16 })
+          max_tokens: generating ? (action.endsWith('chapter') ? 5000 : 1200) :
+            feedback ? 1200 : explain ? 800 : 16 })
       });
       outcome = await readReply(response, key, listing, generating);
       if (generating) result = parseGeneration(generation.job, outcome.reply, key);
@@ -252,10 +282,12 @@ export function createAI(db, { testing, mock, vault = createVault(!testing && pr
       db.prepare('UPDATE usage_event SET status=?, tokens=? WHERE id=?')
         .run(status, outcome?.tokens ?? failure?.tokens ?? null, body.id);
       if (generating) return finishGeneration(db, generation.job, body.id, result, failure);
+      if (feedback && !failure) return saveFeedback(db, prepared, outcome.reply);
     });
     if (failure) throw failure;
     if (generating) return saved;
     if (listing) return outcome;
+    if (feedback) return { ...saved, tokens: outcome.tokens };
     return { message: explain ? outcome.reply : '连接成功，未验证检索能力', tokens: outcome.tokens };
   }
 

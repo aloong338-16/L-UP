@@ -174,11 +174,13 @@ function editRole(data, role, done, refresh) {
 function editPolicy(data, done) {
   modal('调用与限额', `
     <label class="stage-break"><input name="enabled" type="checkbox" ${data.enabled ? 'checked' : ''}>允许 AI 调用</label>
+    <label class="stage-break"><input name="review" type="checkbox" ${data.review ? 'checked' : ''}>主动开启逐题点评</label>
     <label>每日上限（次）<input name="daily" required type="number" min="0" max="1000" value="${data.daily}"></label>
-    <small>两个角色合计。拉取列表、测试模型、讲解、生成大纲或章节各计 1 次，失败或超时也计次。设为 0 即暂停。更改设置不清空已用次数。</small>`,
+    <small>开启后，提交客观题或完成本地编程判题会按题请求通用 AI；相同作答指纹会复用已存意见。两个角色合计。拉取列表、测试模型、讲解、批改、生成大纲或章节各计 1 次，失败或超时也计次。设为 0 即暂停。更改设置不清空已用次数。</small>`,
   '保存限额', async form => {
     const saved = await request('/api/ai/policy', { revision: data.revision,
-      enabled: form.elements.enabled.checked, daily: form.elements.daily.valueAsNumber });
+      enabled: form.elements.enabled.checked, review: form.elements.review.checked,
+      daily: form.elements.daily.valueAsNumber });
     dialog.close();
     done(saved, '调用设置已保存');
   });
@@ -261,7 +263,7 @@ function roleSection(data, role) {
 
 function history(events) {
   const status = { ok: '成功', failed: '失败', unknown: '结果未知' };
-  const actions = { models: '拉取模型', test: '测试连接', explain: '讲解', diagnosis: '生成诊断题',
+  const actions = { models: '拉取模型', test: '测试连接', explain: '讲解', feedback: '逐题点评', diagnosis: '生成诊断题',
     outline: '生成大纲', chapter: '生成章节', 'pdf-chapter': '生成 PDF 资料课', 'web-chapter': '生成联网资料课' };
   return events.length ? `<ul>${events.map(event => `<li>
     <time>${new Date(event.started).toLocaleString('zh-CN', { hour12: false })}</time>
@@ -288,7 +290,7 @@ export function renderAI(page, data, notice = '') {
         <div class="heading"><strong>${!data.external ? '总许可已关闭' : data.enabled ? '已允许调用' : '已关闭调用'}</strong><small>今日已用</small></div>
         <div class="meter"><span>两角色共享</span><b>${data.used} <small>/ ${data.daily} 次</small></b></div>
         <progress aria-label="今日调用" max="${data.daily || 1}" value="${data.used}"></progress>
-        <small>本机零点重置。拉取模型、测试连接、讲解、生成大纲或章节各计 1 次，失败或超时也计次。这是本地请求上限，不是服务商余额。</small>
+        <small>本机零点重置。拉取模型、测试连接、讲解、批改、生成大纲或章节各计 1 次；相同作答指纹复用已存意见，不重复计次。这是本地请求上限，不是服务商余额。</small>
       </section>
     </div>
     <section class="ai-history"><div class="heading"><h2>最近调用</h2><small>最多 10 条</small></div>

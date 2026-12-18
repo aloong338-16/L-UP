@@ -145,7 +145,7 @@ export function createApp({ testDir, testing = false, mock, webMock, codeRunner 
           return web.selectExcerpts(job, reading, selections);
         }));
       }
-      const aiPath = /^\/api\/ai(?:\/(general|search|policy)(?:\/(test|explain|models|diagnosis|outline|chapter|pdf-chapter|web-chapter))?)?$/.exec(req.url);
+      const aiPath = /^\/api\/ai(?:\/(general|search|policy)(?:\/(test|explain|models|feedback|diagnosis|outline|chapter|pdf-chapter|web-chapter))?)?$/.exec(req.url);
       if (aiPath) {
         const body = req.method === 'GET' ? undefined : await readJSON(req);
         ai ??= createAI(library(false), { testing: testDir !== undefined, mock });
@@ -204,7 +204,7 @@ export function createApp({ testDir, testing = false, mock, webMock, codeRunner 
           res.off('close', disconnect);
         }
       }
-      const match = /^\/api(\/demo)?\/(courses|versions\/([\w-]+)\/(study|progress|drafts\/[\w-]+|attempts\/[\w-]+))$/.exec(req.url);
+      const match = /^\/api(\/demo)?\/(courses|versions\/([\w-]+)\/(study|progress|drafts\/[\w-]+|self\/[\w-]+|attempts\/[\w-]+))$/.exec(req.url);
       if (!match) throw new Problem(404, '找不到资源');
       const [, mode, route, version, resource] = match;
       const isDemo = Boolean(mode);
@@ -217,9 +217,10 @@ export function createApp({ testDir, testing = false, mock, webMock, codeRunner 
       }
       if (resource?.startsWith('attempts/') && req.method === 'POST') {
         const body = await readJSON(req);
-        return json(200, submit(library(isDemo), version, resource.slice('attempts/'.length), body));
+        const data = submit(library(isDemo), version, resource.slice('attempts/'.length), body);
+        return json(200, isDemo ? data : code.study(data));
       }
-      if ((resource === 'progress' || resource?.startsWith('drafts/')) && req.method === 'PUT') {
+      if ((resource === 'progress' || resource?.startsWith('drafts/') || resource?.startsWith('self/')) && req.method === 'PUT') {
         // Allow JSON escaping even for a full code draft; other resources keep their existing limits.
         const body = await readJSON(req, resource.startsWith('drafts/') ? 128 * 1024 : undefined);
         return json(200, save(library(isDemo), version, resource, body));
