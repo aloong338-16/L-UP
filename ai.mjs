@@ -118,7 +118,6 @@ export function createAI(db, { testing, mock, vault = createVault(!testing && pr
       id INTEGER PRIMARY KEY CHECK(id=1), revision INTEGER NOT NULL, enabled INTEGER NOT NULL,
       daily INTEGER NOT NULL, review INTEGER NOT NULL DEFAULT 0
     );
-    INSERT OR IGNORE INTO ai_policy (id,revision,enabled,daily,review) VALUES(1,0,0,10,0);
     CREATE TABLE IF NOT EXISTS ai_role (
       role TEXT PRIMARY KEY, provider TEXT NOT NULL, model TEXT NOT NULL, endpoint TEXT NOT NULL,
       canSearch INTEGER NOT NULL, reference TEXT NOT NULL, protected BLOB, modelsEndpoint TEXT NOT NULL DEFAULT ''
@@ -142,6 +141,7 @@ export function createAI(db, { testing, mock, vault = createVault(!testing && pr
     if (!db.prepare('PRAGMA table_info(ai_policy)').all().some(column => column.name === 'review')) {
       db.exec('ALTER TABLE ai_policy ADD COLUMN review INTEGER NOT NULL DEFAULT 0');
     }
+    db.exec('INSERT OR IGNORE INTO ai_policy (id,revision,enabled,daily) VALUES(1,0,0,10)');
     if (!db.prepare('PRAGMA table_info(ai_role)').all().some(column => column.name === 'modelsEndpoint')) {
       db.exec("ALTER TABLE ai_role ADD COLUMN modelsEndpoint TEXT NOT NULL DEFAULT ''");
     }

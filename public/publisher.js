@@ -1,4 +1,4 @@
-import { codeLanguages } from './code-draft.js';
+import { codeCaseLimits, codeLanguages, validCodeCaseText } from './code-draft.js';
 
 const dialog = document.querySelector('#publisher');
 const form = dialog.querySelector('form');
@@ -21,19 +21,77 @@ function numberLessons() {
 }
 
 const choices = options => options.value.trim().split('\n').map(s => s.trim());
+const caseGroups = { samples: '公开样例', hidden: '隐藏用例' };
+
+function updateCaseGroup(group) {
+  const name = group.dataset.caseGroup;
+  const rows = group.querySelector('.case-list').children;
+  group.querySelector('[data-case-add]').disabled = rows.length >= codeCaseLimits[name];
+  [...rows].forEach((row, index) => {
+    const label = `${caseGroups[name]} ${index + 1}`;
+    row.setAttribute('aria-label', label);
+    row.querySelector('.case-title').textContent = label;
+    const remove = row.querySelector('[data-case-remove]');
+    remove.disabled = rows.length === 1;
+    remove.title = `删除${label}`;
+    remove.setAttribute('aria-label', remove.title);
+  });
+}
+
+function appendCase(group) {
+  const row = document.querySelector('#code-case-template').content.cloneNode(true).firstElementChild;
+  group.querySelector('.case-list').append(row);
+  updateCaseGroup(group);
+  return row;
+}
+
+function updateCaseFields(lesson) {
+  const { autoJudge, exerciseType, language } = lesson.elements;
+  const supported = exerciseType.value === 'code' && language.value === 'c';
+  autoJudge.closest('label').hidden = autoJudge.disabled = !supported;
+  const cases = lesson.querySelector('.case-fields');
+  cases.hidden = cases.disabled = !supported || !autoJudge.checked;
+  if (!cases.hidden) {
+    for (const group of cases.querySelectorAll('[data-case-group]')) {
+      if (!group.querySelector('.case-row')) appendCase(group);
+    }
+    lucide.createIcons();
+  }
+}
+
+lessons.addEventListener('click', event => {
+  const button = event.target.closest('[data-case-add], [data-case-remove]');
+  if (!button || button.matches(':disabled')) return;
+  const group = button.closest('[data-case-group]');
+  if (button.hasAttribute('data-case-add')) {
+    const row = appendCase(group);
+    lucide.createIcons();
+    row.querySelector('[data-case-input]').focus();
+  } else {
+    const row = button.closest('.case-row');
+    const next = row.nextElementSibling ?? row.previousElementSibling;
+    row.remove();
+    updateCaseGroup(group);
+    next.querySelector('[data-case-input]').focus();
+  }
+});
 
 lessons.addEventListener('change', event => {
-  if (event.target.name !== 'exerciseType') return;
+  const { name } = event.target;
+  if (!['exerciseType', 'language', 'autoJudge'].includes(name)) return;
   const lesson = event.target.closest('.lesson-fields');
-  const choiceFields = lesson.querySelector('.choice-fields');
-  const openFields = lesson.querySelector('.open-fields');
-  const codeFields = lesson.querySelector('.code-fields');
-  const isCode = event.target.value === 'code';
-  const isOpen = event.target.value === 'open';
-  choiceFields.hidden = choiceFields.disabled = isCode || isOpen;
-  openFields.hidden = openFields.disabled = !isOpen;
-  codeFields.hidden = codeFields.disabled = !isCode;
-  lesson.elements.prompt.required = isCode || isOpen;
+  if (name === 'exerciseType') {
+    const choiceFields = lesson.querySelector('.choice-fields');
+    const openFields = lesson.querySelector('.open-fields');
+    const codeFields = lesson.querySelector('.code-fields');
+    const isCode = event.target.value === 'code';
+    const isOpen = event.target.value === 'open';
+    choiceFields.hidden = choiceFields.disabled = isCode || isOpen;
+    openFields.hidden = openFields.disabled = !isOpen;
+    codeFields.hidden = codeFields.disabled = !isCode;
+    lesson.elements.prompt.required = isCode || isOpen;
+  }
+  updateCaseFields(lesson);
 });
 
 lessons.addEventListener('input', event => {
@@ -73,17 +131,33 @@ form.addEventListener('invalid', event => {
   if (details) details.open = true;
 }, true);
 
+function codeCases(item, lessonNumber) {
+  return Object.fromEntries(Object.entries(caseGroups).map(([name, label]) => {
+    const rows = item.querySelectorAll(`[data-case-group="${name}"] .case-row`);
+    const values = [...rows].map((row, index) => {
+      const input = row.querySelector('[data-case-input]').value;
+      const output = row.querySelector('[data-case-output]').value;
+      if (!validCodeCaseText(input) || !validCodeCaseText(output)) {
+        throw new Error(`第 ${lessonNumber} 节 · ${label} ${index + 1}：输入和预期输出均须为不超过 2 KiB 的有效文本。`);
+      }
+      return { input, output };
+    });
+    return [name, values];
+  }));
+}
+
 function courseData() {
   const { title, category, course, version } = form.elements;
   return {
     title: title.value.trim(), category: category.value.trim() || undefined,
     course: course.value, version: version.value,
     lessons: [...lessons.children].map((item, i) => {
-      const { heading, text, example, note, exerciseType, language, rubric, prompt, options, answer, explanation, newStage } = item.elements;
+      const { heading, text, example, note, exerciseType, language, autoJudge, rubric, prompt, options, answer, explanation, newStage } = item.elements;
       const question = { id: `q-${i + 1}`, prompt: prompt.value.trim() };
       let exercise;
       if (exerciseType.value === 'code') {
         exercise = { ...question, type: 'code', language: language.value };
+        if (language.value === 'c' && autoJudge.checked) exercise.cases = codeCases(item, i + 1);
       } else if (exerciseType.value === 'open') {
         exercise = { ...question, type: 'open', rubric: rubric.value.trim() };
       } else if (prompt.value || options.value || explanation.value) {

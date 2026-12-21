@@ -1,0 +1,177 @@
+{
+  "course": "embedded-c01",
+  "version": "embedded-c01-1",
+  "title": "C-01 C 语言基础：从语法到小程序",
+  "symbol": "C",
+  "category": "C 语言",
+  "lessons": [
+    {
+      "id": "tokens",
+      "title": "字符、标识符、关键字与注释",
+      "text": "C 程序由标记组成，包括标识符、关键字、常量、字符串和运算符。标识符用于命名变量、函数和类型，通常只能由字母、数字和下划线组成，且不能以数字开头。关键字如 int、if、return 有固定含义，不能用作变量名。注释用于给人阅读，不会参与程序执行。",
+      "example": "// 计算温度\nint temperature = 25;\n/* 这是多行注释 */\nreturn temperature;",
+      "note": "命名应表达用途，例如 sample_count 比 x 更容易维护。嵌入式工程中，寄存器、状态和超时变量尤其需要清晰命名。",
+      "exercise": {
+        "id": "identifier",
+        "prompt": "下面哪个名称可以作为 C 标识符？",
+        "options": ["2nd_value", "while", "sensor_value", "sensor-value"],
+        "answer": 2,
+        "explanation": "sensor_value 只包含合法字符且不是关键字；其他选项分别以数字开头、是关键字或包含减号。"
+      }
+    },
+    {
+      "id": "variables-types",
+      "title": "变量、类型与初始化",
+      "text": "变量是具有名称、类型和值的对象。声明告诉编译器变量的类型和名字，初始化在第一次使用前给它一个确定值。int 常用于整数，double 常用于带小数的数，char 常用于字符。类型决定对象占用的空间、可表示的范围和运算规则。",
+      "example": "int retry_count = 3;\ndouble voltage = 3.3;\nchar grade = 'A';\nint ready = 0;",
+      "note": "不要读取未初始化的自动变量。嵌入式系统中未初始化值可能随启动状态、编译器优化或上一次栈内容变化。",
+      "exercise": {
+        "id": "type-choice",
+        "prompt": "需要保存 3.3 这样的带小数数值时，哪个类型更合适？",
+        "options": ["char", "double", "void", "enum"],
+        "answer": 1,
+        "explanation": "double 能表示带小数的浮点值；char 用于字符或小整数，void 表示无值，enum 用于枚举常量。"
+      }
+    },
+    {
+      "id": "operators",
+      "title": "运算符、优先级与类型转换",
+      "text": "C 的算术运算符包括加、减、乘、除和取模。比较运算符产生真假结果，逻辑运算符可以组合条件。表达式按优先级计算，但复杂表达式应主动加括号。整数除法会丢弃小数部分，必要时使用显式转换或浮点常量。",
+      "example": "int total = 7;\nint count = 2;\nint average_floor = total / count;       // 3\ndouble average = (double)total / count;  // 3.5\nint odd = total % 2;                      // 1",
+      "note": "不要依赖自己记忆的优先级。把 a + b * c 写成 a + (b * c)，把条件组合写成 (ready && valid)，可读性比少写字符更重要。",
+      "exercise": {
+        "id": "integer-div",
+        "prompt": "int value = 7 / 2; 执行后 value 的值是多少？",
+        "options": ["2", "3", "3.5", "4"],
+        "answer": 1,
+        "explanation": "两个操作数都是整数，整数除法结果为 3，小数部分被舍弃。"
+      }
+    },
+    {
+      "id": "conditions",
+      "title": "条件判断与分支",
+      "text": "if 根据条件选择代码路径，else 提供另一条路径。switch 适合根据一个整数或枚举值选择多个固定分支。比较相等使用 ==，赋值使用 =，这是初学者最常见的错误之一。每个分支都应考虑边界值和异常输入。",
+      "example": "int level = 2;\nif (level >= 3) {\n    puts(\"high\");\n} else if (level == 2) {\n    puts(\"medium\");\n} else {\n    puts(\"low\");\n}",
+      "note": "写条件时先说出自然语言：当 level 大于等于 3 时……。如果代码中出现很多嵌套 if，可以考虑函数或状态机。",
+      "exercise": {
+        "id": "equal-operator",
+        "prompt": "判断变量 x 是否等于 0，应使用哪个表达式？",
+        "options": ["x = 0", "x == 0", "x := 0", "x != 0"],
+        "answer": 1,
+        "explanation": "== 是相等比较，= 是赋值，!= 表示不等于。"
+      }
+    },
+    {
+      "id": "loops",
+      "title": "循环与计数",
+      "text": "for、while 和 do while 都可以重复执行代码。for 适合计数，while 适合“只要条件成立就继续”，do while 至少执行一次。循环必须有明确的终止条件，并注意计数变量的初始值、边界和更新方式。嵌入式程序还常用无限主循环，但必须在循环体内处理事件、喂看门狗或进入低功耗等待。",
+      "example": "for (int i = 0; i < 3; ++i) {\n    printf(\"%d\\n\", i);\n}\n\nint ready = 0;\nwhile (!ready) {\n    ready = check_sensor();\n}",
+      "note": "i < 3 会执行 i=0、1、2 三次。把 i <= 3 写进去会变成四次。数组访问和协议长度处理中，边界错误经常来自这里。",
+      "exercise": {
+        "id": "loop-count",
+        "prompt": "for (int i = 0; i < 4; ++i) 循环体执行多少次？",
+        "options": ["3 次", "4 次", "5 次", "无法确定"],
+        "answer": 1,
+        "explanation": "i 依次为 0、1、2、3，共四次；变成 4 后条件 i < 4 不成立。"
+      }
+    },
+    {
+      "id": "functions",
+      "title": "函数、参数、返回值与作用域",
+      "text": "函数把一段有名字的操作封装起来。函数声明描述返回类型、名称和参数，函数定义提供实现。参数默认按值传递，函数内部修改参数不会改变调用者的变量。函数可以返回一个值，也可以返回 void。局部变量只在所在代码块中有效，文件级变量的可见范围应谨慎设计。",
+      "example": "int add(int left, int right) {\n    return left + right;\n}\n\nint main(void) {\n    int result = add(2, 3);\n    return result == 5 ? 0 : 1;\n}",
+      "note": "函数应尽量只做一件事。先写函数声明和测试输入，再实现细节，可以减少大段代码互相纠缠。",
+      "exercise": {
+        "id": "return-value",
+        "prompt": "函数 int add(int a, int b) { return a + b; } 调用 add(2, 5) 的返回值是多少？",
+        "options": ["2", "5", "7", "无法返回"],
+        "answer": 2,
+        "explanation": "函数把两个参数相加并返回，2+5 等于 7。"
+      }
+    },
+    {
+      "id": "arrays",
+      "title": "数组与下标",
+      "text": "数组是一组相同类型、连续存放的对象。声明 int values[4] 会得到四个元素，下标从 0 到 3。数组没有自动的越界检查，访问 values[4] 已经超出范围。数组长度可以用 sizeof(values) / sizeof(values[0]) 计算，但只有在数组仍处于数组对象本身的作用域时才可靠。",
+      "example": "int samples[4] = {10, 20, 30, 40};\nfor (size_t i = 0; i < 4; ++i) {\n    printf(\"%d\\n\", samples[i]);\n}",
+      "note": "嵌入式代码常用数组表示采样缓冲区、协议帧和查找表。任何来自外部的数据都要先验证长度，再访问数组。",
+      "exercise": {
+        "id": "array-last",
+        "prompt": "int values[4] 的最后一个合法下标是多少？",
+        "options": ["0", "3", "4", "5"],
+        "answer": 1,
+        "explanation": "长度为 4 的数组下标从 0 开始，因此合法范围是 0 到 3。"
+      }
+    },
+    {
+      "id": "strings",
+      "title": "字符数组与字符串",
+      "text": "C 字符串是以 '\\0' 结尾的字符数组。字符串字面量会自动包含结尾的空字符。使用 strlen、strcmp、snprintf 等函数时，必须保证缓冲区足够大，并避免不受限制的拼接。字符串长度不等于字符数组容量，容量还要包含结尾的空字符。",
+      "example": "char name[8] = \"sensor\";\nprintf(\"%s\\n\", name);\n\nchar message[32];\nsnprintf(message, sizeof message, \"value=%d\", 42);",
+      "note": "name[6] 是 '\\0'，所以 sensor 需要 7 个字节。嵌入式协议通常不是 C 字符串，长度字段和二进制 0 都必须按协议处理。",
+      "exercise": {
+        "id": "string-size",
+        "prompt": "保存字符串 \"cat\" 的字符数组至少需要多少个元素？",
+        "options": ["2", "3", "4", "8"],
+        "answer": 2,
+        "explanation": "三个可见字符再加结尾的 '\\0'，至少需要 4 个元素。"
+      }
+    },
+    {
+      "id": "io",
+      "title": "标准输入输出",
+      "text": "在有操作系统的环境中，stdio 提供 printf、puts、scanf 等标准输入输出接口。scanf 返回成功转换的项目数，不能假设用户总是输入正确格式。输出格式符必须和参数类型匹配。嵌入式裸机环境可能没有完整 stdio，常见做法是把日志接口映射到串口或调试通道。",
+      "example": "int value;\nif (scanf(\"%d\", &value) == 1) {\n    printf(\"value=%d\\n\", value);\n} else {\n    puts(\"invalid input\");\n}",
+      "note": "scanf 需要传入变量地址，因为它要把输入写回变量。读取失败后应清理输入或终止本次操作，避免循环一直处理同一错误。",
+      "exercise": {
+        "id": "scanf-address",
+        "prompt": "scanf(\"%d\", ...) 为什么通常需要传入 &value？",
+        "options": ["为了传入变量地址", "为了把 value 变成字符串", "为了关闭输入", "为了改变格式符"],
+        "answer": 0,
+        "explanation": "scanf 需要知道把转换结果写到哪里，&value 表示 value 的地址。"
+      }
+    },
+    {
+      "id": "enum-typedef",
+      "title": "枚举、typedef 与可读性",
+      "text": "枚举适合表达有限的状态集合，例如 IDLE、BUSY 和 ERROR。typedef 可以为复杂类型起一个更易读的别名。两者都应该服务于表达意图，而不是隐藏重要信息。状态变量配合 switch 能让驱动和协议代码更清晰。",
+      "example": "typedef enum {\n    SENSOR_IDLE,\n    SENSOR_WAITING,\n    SENSOR_ERROR\n} SensorState;\n\nSensorState state = SENSOR_IDLE;",
+      "note": "枚举值默认从 0 递增。不要把枚举是否连续当作协议格式，发送到线上时应显式规定字节值。",
+      "exercise": {
+        "id": "enum-first",
+        "prompt": "没有手动指定值时，示例中的 SENSOR_IDLE 默认值通常是多少？",
+        "options": ["-1", "0", "1", "无法编译"],
+        "answer": 1,
+        "explanation": "C 枚举成员默认从 0 开始递增，SENSOR_IDLE 通常为 0。"
+      }
+    },
+    {
+      "id": "common-errors",
+      "title": "常见语法错误与排查",
+      "text": "初学阶段常见问题包括漏写分号、括号不配对、把 = 写成 ==、变量未声明、格式符不匹配和循环边界错误。排查时先缩小到最小代码，再打开编译器警告。不要用“加一个强制类型转换”掩盖真正的类型设计问题。每次修复后都重新编译并运行相关输入。",
+      "example": "int ready = 1;\nif (ready == 1) {\n    puts(\"ready\");\n}",
+      "note": "编译器警告是早期反馈，不是烦人的噪音。-Wall -Wextra -Wpedantic 适合学习和持续构建阶段。",
+      "exercise": {
+        "id": "assignment-bug",
+        "prompt": "if (ready = 1) 可能造成什么问题？",
+        "options": ["把 ready 赋值为 1，而不是比较", "一定会语法错误", "会自动读取串口", "只影响注释"],
+        "answer": 0,
+        "explanation": "单个等号是赋值表达式，条件会被改写，通常不是作者想要的比较。"
+      }
+    },
+    {
+      "id": "mini-menu",
+      "title": "综合项目：文本菜单程序",
+      "text": "综合使用变量、条件、循环、函数和输入输出，编写一个命令行菜单。菜单至少提供查看状态、计算两个数和退出三个选项。先让输入固定且简单，再处理非法选项。把每个功能写成独立函数，主循环只负责显示菜单、读取选择和分派操作。",
+      "example": "for (;;) {\n    puts(\"1) status\");\n    puts(\"2) add\");\n    puts(\"0) quit\");\n    int choice;\n    if (scanf(\"%d\", &choice) != 1) break;\n    if (choice == 0) break;\n    if (choice == 1) puts(\"ok\");\n    else if (choice == 2) puts(\"add mode\");\n    else puts(\"unknown choice\");\n}",
+      "note": "项目重点不是菜单外观，而是把输入、状态和功能分开。后续可以把同样结构迁移到串口命令处理程序。",
+      "exercise": {
+        "id": "menu-loop",
+        "prompt": "菜单程序需要一直等待下一条命令，最直接的结构是什么？",
+        "options": ["只执行一次的 if", "循环读取并分派", "只写一个 printf", "只定义一个结构体"],
+        "answer": 1,
+        "explanation": "菜单需要重复显示、读取和处理，循环加分支是最直接的结构。"
+      }
+    }
+  ]
+}

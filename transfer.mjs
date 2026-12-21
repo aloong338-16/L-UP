@@ -9,6 +9,8 @@ import {
 
 const format = 'l-up-course';
 const schema = 2;
+const recordsFormat = 'l-up-learning-records';
+const recordsSchema = 1;
 export const packLimit = 32 * 1024 * 1024;
 const hashText = /^[a-f0-9]{64}$/;
 const empty = () => ({ progress: null, drafts: [], attempts: [], passes: [], clocks: {} });
@@ -287,6 +289,85 @@ function payloadFor(course, generated, records) {
     generated, ...(records && { records }) };
 }
 
+function readLearningRecords(db) {
+  return db.prepare(`SELECT v.id FROM course_version v JOIN publication p ON p.version=v.id
+    ORDER BY v.rowid`).all().map(({ id }) => {
+    const item = readCourse(db, id);
+    const normalized = normalizeRecords(item.course.lessons, readRecords(db, id).records);
+    return {
+      version: id,
+      course: item.course.course,
+      title: item.course.title,
+      fingerprint: fingerprintFor(item.course),
+      records: normalized
+    };
+  });
+}
+
+function learningRecordsPayload(db) {
+  const payload = { format: recordsFormat, schema: recordsSchema, records: readLearningRecords(db) };
+  return { ...payload, integrity: digest(payload) };
+}
+
+function readLearningRecordsPack(value) {
+  fields(value, '学习记录包', ['format', 'schema', 'records', 'integrity']);
+  requireValid(value.format === recordsFormat && value.schema === recordsSchema, '不支持的学习记录包格式或版本');
+  requireValid(Array.isArray(value.records) && value.records.length <= 1000, '学习记录列表无效');
+  const seen = new Set();
+  for (const [index, item] of value.records.entries()) {
+    const path = `学习记录 ${index + 1}`;
+    fields(item, path, ['version', 'course', 'title', 'fingerprint', 'records']);
+    requireValid(typeof item.version === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(item.version) &&
+      !seen.has(item.version), `${path}.version 无效或重复`);
+    requireValid(typeof item.course === 'string' && item.course.length > 0 &&
+      typeof item.title === 'string' && item.title.length > 0 && hashText.test(item.fingerprint),
+      `${path}的课程标识或指纹无效`);
+    seen.add(item.version);
+    fields(item.records, `${path}.records`, ['progress', 'drafts', 'attempts', 'passes', 'clocks']);
+  }
+  const { integrity, ...payload } = value;
+  requireValid(typeof integrity === 'string' && hashText.test(integrity) && integrity === digest(payload),
+    '学习记录包校验失败，文件可能已损坏');
+  return value;
+}
+
+function inspectLearningRecords(db, pack) {
+  const local = [];
+  const missing = [];
+  const conflicts = [];
+  const plans = [];
+  for (const incoming of pack.records) {
+    const target = readCourse(db, incoming.version);
+    if (!target) {
+      missing.push({ version: incoming.version, title: incoming.title });
+      continue;
+    }
+    if (fingerprintFor(target.course) !== incoming.fingerprint) {
+      throw new Problem(409, `版本 ${incoming.version} 的课程内容不同，未导入学习记录`);
+    }
+    const localRecords = normalizeRecords(target.course.lessons, readRecords(db, incoming.version).records);
+    const incomingRecords = normalizeRecords(target.course.lessons, incoming.records);
+    const reconciliation = mergeRecords(target.course.lessons, localRecords, incomingRecords);
+    const prefix = key => `${incoming.version}:${key}`;
+    const items = reconciliation.conflicts.map(item => ({ ...item, key: prefix(item.key) }));
+    conflicts.push(...items);
+    const changed = digest(localRecords) !== digest(reconciliation.records);
+    plans.push({ incoming, target, localRecords, incomingRecords, reconciliation, changed });
+    local.push({
+      version: incoming.version,
+      title: target.course.title,
+      action: changed || items.length ? 'merge' : 'keep',
+      incoming: recordSummary(target.course.lessons, incomingRecords),
+      local: recordSummary(target.course.lessons, localRecords),
+      newAttempts: reconciliation.newAttempts,
+      sharedAttempts: reconciliation.sharedAttempts,
+      differences: ['progress', 'drafts', 'attempts', 'passes']
+        .filter(key => digest(incomingRecords[key]) !== digest(localRecords[key]))
+    });
+  }
+  return { plans, local, missing, conflicts };
+}
+
 function checkPackSize(payload) {
   if (Buffer.byteLength(JSON.stringify({ ...payload, integrity: '0'.repeat(64) })) > packLimit) {
     throw new Problem(413, '课程记录合计超过 32 MiB，未写入或导出');
@@ -313,6 +394,11 @@ export function courseTransfer() {
     const token = createHmac('sha256', secret)
       .update(JSON.stringify([integrity, target?.published, local.revisions, digest(local.records)])).digest('hex');
     return { target, local: local.records, differences, reconciliation, action, token };
+  }
+  function recordsToken(pack, inspection) {
+    const snapshot = inspection.plans.map(plan => [plan.incoming.version, digest(plan.localRecords)]);
+    return createHmac('sha256', secret)
+      .update(JSON.stringify([pack.integrity, snapshot])).digest('hex');
   }
   return {
     download(db, version, body) {
@@ -366,6 +452,53 @@ export function courseTransfer() {
           storeClocks(db, course.version, merged.clocks);
         }
         return { version: course.version, action };
+      });
+    },
+    recordsDownload(db) {
+      const payload = learningRecordsPayload(db);
+      checkPackSize(payload);
+      return payload;
+    },
+    recordsPreview(db, body) {
+      const pack = readLearningRecordsPack(body);
+      const inspection = transaction(db, () => inspectLearningRecords(db, pack));
+      return {
+        format: recordsFormat,
+        schema: recordsSchema,
+        token: recordsToken(pack, inspection),
+        courses: inspection.local,
+        missing: inspection.missing,
+        conflicts: inspection.conflicts
+      };
+    },
+    recordsImport(db, body) {
+      fields(body, '学习记录导入确认', ['pack', 'token', 'choices']);
+      requireValid(typeof body.token === 'string' && hashText.test(body.token),
+        '请先预览并确认要导入的学习记录');
+      const pack = readLearningRecordsPack(body.pack);
+      return transaction(db, () => {
+        const inspection = inspectLearningRecords(db, pack);
+        if (body.token !== recordsToken(pack, inspection)) {
+          throw new Problem(409, '文件或本机学习记录已变化，请重新预览后确认');
+        }
+        fields(body.choices, '冲突选择', inspection.conflicts.map(item => item.key));
+        requireValid(inspection.conflicts.every(({ key }) => ['local', 'incoming'].includes(body.choices[key])),
+          '请逐项选择如何合并学习记录');
+        const imported = [];
+        for (const plan of inspection.plans) {
+          const choices = Object.fromEntries(inspection.conflicts
+            .filter(item => item.key.startsWith(`${plan.incoming.version}:`))
+            .map(item => [item.key.slice(plan.incoming.version.length + 1), body.choices[item.key]]));
+          const merged = mergeRecords(plan.target.course.lessons, plan.localRecords, plan.incomingRecords,
+            choices, writerFor(db, plan.incoming.version)).records;
+          const viewed = ({ clocks, ...rest }) => digest(rest);
+          if (viewed(plan.localRecords) !== viewed(merged)) {
+            restore(db, plan.incoming.version, merged);
+            imported.push(plan.incoming.version);
+          }
+          storeClocks(db, plan.incoming.version, merged.clocks);
+        }
+        return { imported, missing: inspection.missing.map(item => item.version) };
       });
     }
   };

@@ -59,6 +59,26 @@ test('手动建纯阅读课：只可标记全读版本完成，不产生题目�
   assert.equal((await get('demo/courses')).length, 2);
 });
 
+test('自建无判题 C 课的写入遇到数据库占用时可重试，不产生不完整课程', async t => {
+  const { post, get, testDir } = await client(t);
+  const course = {
+    ...simple,
+    lessons: [{ ...simple.lessons[0], exercise: { id: 'program', type: 'code', language: 'c', prompt: '1' } }]
+  };
+  assert.deepEqual(await get(), []);
+  {
+    using lock = new DatabaseSync(join(testDir, 'empty', 'library.sqlite'));
+    lock.exec('BEGIN IMMEDIATE');
+    const response = await post(course, 'courses');
+    assert.equal(response.status, 503);
+    assert.match((await response.json()).message, /学习库正被.*占用/);
+    assert.deepEqual(await get(), []);
+    lock.exec('ROLLBACK');
+  }
+  assert.equal((await post(course, 'courses')).status, 201);
+  assert.deepEqual((await get(`versions/${course.version}/study`)).lessons[0].exercise, course.lessons[0].exercise);
+});
+
 test('考核格式整批校验；旧库升级保留阅读、无答案草稿，不虚构通过记录', async t => {
   const { post, get, put, restart, testDir, submit } = await client(t);
   const [a, b, c] = exam.lessons;

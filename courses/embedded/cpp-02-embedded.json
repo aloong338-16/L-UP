@@ -1,0 +1,121 @@
+{
+  "course": "embedded-cpp-practice",
+  "version": "embedded-cpp-practice-1",
+  "title": "嵌入式 C++ 工程实践",
+  "symbol": "C",
+  "category": "嵌入式工程",
+  "lessons": [
+    {
+      "id": "resource-model",
+      "title": "嵌入式 C++ 的资源模型",
+      "text": "嵌入式 C++ 不是把桌面 C++ 原样搬到 MCU，而是在明确内存、时间和工具链约束下选择语言特性。首先列出 Flash、RAM、栈、堆、实时延迟和异常处理限制，再决定是否使用动态分配、异常、RTTI、虚函数和大型标准库。没有限制清单的“禁用 C++”或“全部使用 C++”都不够具体。",
+      "example": "约束清单：\nRAM 64 KiB；禁止运行时 malloc；异常关闭；对象生命周期可追踪。",
+      "note": "语言特性是工具，选择应由需求和证据决定，而不是由偏好决定。",
+      "exercise": {
+        "id": "cpp-constraint",
+        "prompt": "嵌入式 C++ 选型的第一步是什么？",
+        "options": ["列出资源与运行时约束", "先使用所有库", "先关闭编译器"],
+        "answer": 0,
+        "explanation": "只有明确约束，才能判断某项特性是否合适。"
+      }
+    },
+    {
+      "id": "static-init",
+      "title": "静态初始化与启动顺序",
+      "text": "全局和静态对象可能在 main 之前构造，构造顺序跨翻译单元不容易直观判断。嵌入式启动阶段可能还没有时钟、堆或外设准备好，过早调用复杂构造函数会产生问题。优先使用常量初始化、函数内静态对象或显式 init 函数，并记录初始化依赖。不要让一个全局对象在不可用的硬件状态下执行 I/O。",
+      "example": "class Logger {\npublic:\n    void init(Uart& uart);\n};\nstatic Logger logger;\n/* 在硬件初始化完成后显式调用 logger.init */",
+      "note": "显式初始化牺牲一点便利，却让启动顺序和失败处理更加可见。",
+      "exercise": {
+        "id": "init-order",
+        "prompt": "为什么嵌入式项目常用显式 init？",
+        "options": ["让硬件和资源准备顺序可控", "让所有对象自动销毁", "替代链接脚本"],
+        "answer": 0,
+        "explanation": "显式 init 可以在时钟、堆和外设就绪后再建立依赖。"
+      }
+    },
+    {
+      "id": "fixed-containers",
+      "title": "固定容量容器与无堆设计",
+      "text": "固定容量容器可以在编译期或初始化时确定内存，减少碎片和不可预测延迟。std::array、固定容量环形队列和自定义 small_vector 都可以用于协议和任务缓冲。接口要表达容量耗尽时的行为，并避免把容器内部指针泄露到生命周期之外。无堆不等于无错误，满载、越界和所有权仍需测试。",
+      "example": "template <typename T, std::size_t N>\nclass Ring {\n    std::array<T, N> data_{};\n};",
+      "note": "模板实例化会增加代码体积，应监控 map 文件和重复类型。",
+      "exercise": {
+        "id": "fixed-capacity",
+        "prompt": "固定容量容器的主要取舍是什么？",
+        "options": ["可预测但容量有限", "容量无限且无错误", "不需要测试"],
+        "answer": 0,
+        "explanation": "固定容量有利于资源预测，但必须定义满载策略。"
+      }
+    },
+    {
+      "id": "drivers",
+      "title": "C++ 封装硬件接口",
+      "text": "C++ 可以用类、组合和接口封装 GPIO、UART、SPI 等硬件。关键是让寄存器访问和业务逻辑分层，避免构造函数偷偷执行不可恢复的硬件操作。接口可以返回错误码或结果对象，模拟实现则用于主机测试。虚函数适合少量稳定接口，性能敏感路径也可以使用模板或函数对象，但要用 map 和测量验证选择。",
+      "example": "class Uart {\npublic:\n    virtual ~Uart() = default;\n    virtual Result write(std::span<const std::uint8_t>) = 0;\n};",
+      "note": "如果工具链不支持 std::span，可以使用指针加长度的等价接口，并保持边界明确。",
+      "exercise": {
+        "id": "driver-abstraction",
+        "prompt": "硬件接口封装最重要的边界是什么？",
+        "options": ["资源所有权、错误和生命周期", "只隐藏类名", "只增加继承层数"],
+        "answer": 0,
+        "explanation": "调用者需要知道何时可用、如何失败和谁负责释放资源。"
+      }
+    },
+    {
+      "id": "exceptions-rtti",
+      "title": "异常、RTTI 与替代策略",
+      "text": "异常和 RTTI 会带来代码、数据和运行时行为成本，是否启用要由目标工具链和项目约束决定。禁用异常后，函数可以返回错误码、optional、variant 或自定义 Result；禁用 RTTI 后，接口可以使用显式枚举、访问者或静态多态。关键不是把错误吞掉，而是让错误路径仍然可见、可测试和可恢复。",
+      "example": "enum class Error { None, Timeout, InvalidFrame };\nstruct Result { Error error; std::size_t count; };",
+      "note": "替代策略也会增加设计复杂度，团队要统一风格，不能每个模块自创一种结果类型。",
+      "exercise": {
+        "id": "no-exception",
+        "prompt": "禁用异常后最不能丢失的能力是什么？",
+        "options": ["明确表达和处理失败", "让所有函数都返回 void", "关闭测试"],
+        "answer": 0,
+        "explanation": "运行时限制不应让错误路径消失。"
+      }
+    },
+    {
+      "id": "constexpr-templates",
+      "title": "constexpr、模板与编译期配置",
+      "text": "constexpr 可以把常量计算提前到编译期，模板可以把容量、寄存器偏移和策略作为类型参数。这样能减少运行时分支，但也可能让错误信息和二进制变大。编译期配置要保持可读，重要参数应有静态断言和文档。不要把所有逻辑模板化，只有确实需要多种类型或编译期策略时才使用。",
+      "example": "template <std::size_t Capacity>\nstruct FrameBuffer {\n    static_assert(Capacity > 0);\n    std::array<std::uint8_t, Capacity> bytes{};\n};",
+      "note": "static_assert 是把设计前提变成编译期检查的简单方法。",
+      "exercise": {
+        "id": "constexpr",
+        "prompt": "constexpr 在嵌入式项目中的常见价值是什么？",
+        "options": ["把固定计算和配置提前到编译期", "自动分配无限内存", "替代所有调试"],
+        "answer": 0,
+        "explanation": "编译期计算可以减少运行时成本，并尽早发现配置错误。"
+      }
+    },
+    {
+      "id": "mixed-c",
+      "title": "C/C++ 混合工程",
+      "text": "许多 MCU SDK 和启动代码仍以 C 提供，C++ 应用需要用 extern \"C\" 保持 C 符号命名兼容。混合工程要明确谁负责初始化、异常边界、分配器、编译选项和头文件兼容。不要把 C++ 对象直接当作 C 结构体或字节协议传输，除非布局经过明确控制。构建系统应分别设置 C 和 C++ 标准，再在目标层统一链接。",
+      "example": "extern \"C\" {\n    void board_init(void);\n    int uart_write(const void*, unsigned);\n}",
+      "note": "C 接口是跨语言边界，参数类型、所有权和错误码必须写清楚。",
+      "exercise": {
+        "id": "extern-c",
+        "prompt": "extern \"C\" 的主要作用是什么？",
+        "options": ["保持 C 函数的链接命名兼容", "启用异常", "自动生成设备树"],
+        "answer": 0,
+        "explanation": "C++ 名字修饰不同，extern \"C\" 让链接器按 C 规则导出和查找符号。"
+      }
+    },
+    {
+      "id": "cpp-embedded-project",
+      "title": "综合项目：固定容量设备抽象层",
+      "text": "综合项目实现一个固定容量的 C++ 设备抽象层：包含 UART 接口、模拟实现、环形缓冲区、命令解析器和错误结果类型。项目禁止运行时动态分配，使用 CMake 构建，主机测试覆盖分片输入、满载、超时和错误恢复。最后写出资源预算和为什么没有使用某些 C++ 特性。",
+      "example": "class CommandParser {\npublic:\n    Result feed(std::uint8_t byte);\nprivate:\n    Ring<std::uint8_t, 128> input_;\n};",
+      "note": "这类项目能把语言特性、嵌入式约束、接口和测试放在一起验证。",
+      "exercise": {
+        "id": "cpp-final",
+        "prompt": "嵌入式 C++ 项目结尾最应该提交什么？",
+        "options": ["代码、测试、资源预算和设计取舍", "只有演示视频", "只写用了哪些关键字"],
+        "answer": 0,
+        "explanation": "工程交付需要可验证行为和对资源与限制的解释。"
+      }
+    }
+  ]
+}

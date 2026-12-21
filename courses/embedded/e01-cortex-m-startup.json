@@ -1,0 +1,149 @@
+{
+  "course": "embedded-e01",
+  "version": "embedded-e01-1",
+  "title": "E-01 Cortex-M MCU 底层原理与启动流程",
+  "symbol": "M",
+  "category": "MCU 底层",
+  "lessons": [
+    {
+      "id": "programmer-model",
+      "title": "Cortex-M 程序员模型",
+      "text": "Cortex-M 是面向微控制器的处理器架构。程序通过通用寄存器进行计算，通过特殊寄存器控制异常、堆栈和状态。线程模式通常运行应用代码，处理模式用于异常处理。不同 Cortex-M 型号在指令集扩展、FPU、MPU 和安全特性上不同，学习时先掌握共同模型，再查看具体内核手册。",
+      "example": "常见概念：\nR0-R12：通用寄存器\nSP：栈指针\nLR：链接寄存器\nPC：程序计数器\nxPSR：程序状态",
+      "note": "课程不绑定具体芯片。寄存器名称和异常模型来自 Cortex-M 架构，具体启动文件和设备头文件仍由芯片厂商提供。",
+      "exercise": {
+        "id": "pc-role",
+        "prompt": "在处理器模型中，PC 通常表示什么？",
+        "options": ["程序计数器", "功耗控制器", "协议校验码", "外设时钟"],
+        "answer": 0,
+        "explanation": "PC 是程序计数器，保存当前或下一条要执行指令的地址。"
+      }
+    },
+    {
+      "id": "reset-vector",
+      "title": "复位、向量表与初始栈",
+      "text": "Cortex-M 复位后会从向量表读取初始栈指针和复位处理函数地址。向量表是一张地址表，除了复位入口，还包含 NMI、HardFault 和外设中断入口。向量表位置通常由链接脚本和系统控制寄存器共同决定。若向量表内容错误，CPU 可能在启动早期直接进入 HardFault 或无法执行有效代码。",
+      "example": "向量表开头的抽象形式：\n.word __initial_sp\n.word Reset_Handler\n.word NMI_Handler\n.word HardFault_Handler\n.word IRQ0_Handler",
+      "note": "向量表第一项不是普通函数地址，而是初始栈指针；第二项才是复位处理函数地址。",
+      "exercise": {
+        "id": "vector-first",
+        "prompt": "Cortex-M 向量表的第一项通常提供什么？",
+        "options": ["初始栈指针", "UART 波特率", "应用版本号", "堆大小"],
+        "answer": 0,
+        "explanation": "复位时内核首先从向量表读取初始栈指针，然后读取复位处理函数入口。"
+      }
+    },
+    {
+      "id": "reset-handler",
+      "title": "Reset_Handler 到 main",
+      "text": "Reset_Handler 是从复位到 C 运行时的桥梁。典型流程是设置栈、复制已初始化数据到 RAM、清零 BSS、配置系统时钟和基础平台，再调用 main。链接器把这些区段的装载地址和运行地址写入符号，启动代码据此完成初始化。main 返回后通常不会有正常的操作系统接管，裸机程序一般进入错误处理或无限循环。",
+      "example": "Reset_Handler:\n    copy .data from Flash to RAM\n    zero .bss\n    call SystemInit\n    call main\n    branch to infinite loop",
+      "note": "main 之前的代码出错时，普通应用日志可能还没有初始化。排查启动问题要结合复位原因寄存器、调试器和最小指示信号。",
+      "exercise": {
+        "id": "bss-init",
+        "prompt": "启动阶段清零 BSS 的主要目的是什么？",
+        "options": ["让未显式初始化的静态对象从 0 开始", "生成网络数据包", "开启所有中断", "删除程序代码"],
+        "answer": 0,
+        "explanation": "C 语言要求静态存储期对象未显式初始化时为 0，启动代码需要清零 BSS 来满足这一语义。"
+      }
+    },
+    {
+      "id": "data-bss",
+      "title": "数据段、BSS 与链接脚本",
+      "text": "已初始化的可写全局对象需要保存初始值，通常在 Flash 中有装载内容、启动后在 RAM 中运行。未初始化或初始化为零的静态对象放入 BSS，镜像中只记录大小而不必保存大量零。链接脚本描述代码、只读数据、数据、BSS、堆和栈的布局，还能定义区域大小和溢出检查。",
+      "example": "int boot_count = 1;  // .data\nint error_count;      // .bss\nconst char id[] = \"A\"; // .rodata",
+      "note": "看到 RAM 超限时，既要检查大数组，也要检查链接脚本区域和启动时复制的 .data 大小。map 文件是定位这类问题的关键证据。",
+      "exercise": {
+        "id": "data-placement",
+        "prompt": "未显式初始化的静态全局变量通常放在哪个区域？",
+        "options": [".text", ".bss", ".rodata", "中断向量名字空间"],
+        "answer": 1,
+        "explanation": "未初始化或零初始化的静态对象通常进入 BSS，启动时被清零。"
+      }
+    },
+    {
+      "id": "cmsis-system",
+      "title": "SystemInit、CMSIS 与设备头文件",
+      "text": "CMSIS 为 Cortex-M 软件提供统一的内核接口和命名约定。设备头文件通常定义寄存器结构、位字段、IRQ 编号和外设基地址。SystemInit 常用于早期时钟、缓存、FPU 或芯片特定设置。统一接口可以减少应用代码差异，但不能替代芯片参考手册；同名外设在不同芯片上的时钟和寄存器细节仍可能不同。",
+      "example": "int main(void) {\n    // 启动代码已完成基础系统初始化\n    SystemCoreClockUpdate();\n    board_init();\n    for (;;) {\n        app_poll();\n    }\n}",
+      "note": "不要把 SystemCoreClock 当成硬件自动测量值。它通常是软件维护的系统时钟变量，配置变化后要正确更新。",
+      "exercise": {
+        "id": "cmsis-role",
+        "prompt": "CMSIS 的主要价值是什么？",
+        "options": ["提供 Cortex-M 统一的内核和设备接口约定", "替代所有芯片手册", "自动修复应用逻辑", "把 MCU 变成 Linux"],
+        "answer": 0,
+        "explanation": "CMSIS 统一了部分 Cortex-M 内核和设备接口组织方式，但具体芯片行为仍需查官方资料。"
+      }
+    },
+    {
+      "id": "nvic",
+      "title": "NVIC 与中断优先级",
+      "text": "NVIC 管理 Cortex-M 的外部中断，包括使能、挂起、清除和优先级。优先级数值的高低要以目标内核和实现约定为准，不能只凭直觉。中断处理函数应尽快读取状态、保存必要数据并清除来源，再把较重工作交给主循环或 RTOS 任务。共享数据需要考虑原子性、可见性和临界区。",
+      "example": "void UART0_IRQHandler(void) {\n    uint32_t status = UART0->STATUS;\n    if (status & RX_READY) {\n        ring_put((uint8_t)UART0->DATA);\n    }\n    UART0->STATUS = status;\n}",
+      "note": "最常见的中断故障包括忘记清除来源导致重复进入、优先级设置不当导致延迟、以及在 ISR 中调用不可重入或会阻塞的函数。",
+      "exercise": {
+        "id": "isr-work",
+        "prompt": "为什么通常不把复杂协议解析全部放进中断服务函数？",
+        "options": ["会增加中断占用时间和阻塞其他事件", "因为中断不能读取任何数据", "因为编译器不支持函数", "因为寄存器只能写一次"],
+        "answer": 0,
+        "explanation": "ISR 执行过久会增加中断延迟、影响实时性，通常只做快速采集和确认，再延后处理。"
+      }
+    },
+    {
+      "id": "systick",
+      "title": "SysTick 与系统节拍",
+      "text": "SysTick 是 Cortex-M 常用的系统节拍定时器。系统可以让它周期性产生异常，递增毫秒计数或驱动 RTOS 调度。节拍频率、计数重装值和时钟源必须匹配实际系统时钟。软件延时若只忙等，会占用 CPU；更好的设计是记录截止时间，在主循环或任务中处理到期事件。",
+      "example": "volatile uint32_t tick_ms;\n\nvoid SysTick_Handler(void) {\n    ++tick_ms;\n}\n\nbool expired(uint32_t start, uint32_t timeout) {\n    return (uint32_t)(tick_ms - start) >= timeout;\n}",
+      "note": "使用无符号差值处理计数器回绕，比直接比较 tick_ms > deadline 更稳健。具体 tick 类型和中断频率应在项目中统一。",
+      "exercise": {
+        "id": "busy-delay",
+        "prompt": "一个长时间忙等延时的主要问题是什么？",
+        "options": ["占用 CPU，其他工作难以及时运行", "自动扩大 Flash", "会让所有变量变成常量", "一定会改变端序"],
+        "answer": 0,
+        "explanation": "忙等循环持续占用 CPU，可能阻塞通信、任务调度和低功耗处理。"
+      }
+    },
+    {
+      "id": "faults",
+      "title": "异常、HardFault 与故障现场",
+      "text": "Cortex-M 把非法访问、未定义指令和部分总线问题报告为异常。HardFault 是重要的兜底异常，真实原因可能来自栈溢出、野指针、执行了错误地址或外设访问错误。故障处理函数应尽量保存堆栈帧、故障状态寄存器和当前线程信息，再输出稳定的故障编号。不要在故障处理函数里继续触发复杂错误。",
+      "example": "故障记录至少包括：\nPC：出错指令地址\nLR：返回信息\nSP：异常栈指针\nxPSR：状态\nCFSR/HFSR：故障状态\n复位原因和软件版本",
+      "note": "只打印“HardFault”不够定位问题。保存 PC 和故障寄存器后，可以在 map 文件和反汇编中找到出错位置。",
+      "exercise": {
+        "id": "fault-evidence",
+        "prompt": "分析 HardFault 时，哪个证据最有助于定位出错指令？",
+        "options": ["PC 和故障状态寄存器", "程序窗口颜色", "文件名长度", "CPU 外壳颜色"],
+        "answer": 0,
+        "explanation": "PC 指向异常现场的指令地址，故障状态寄存器说明访问或执行为何失败，两者结合最有价值。"
+      }
+    },
+    {
+      "id": "startup-trace",
+      "title": "从复位到 main 的完整追踪",
+      "text": "排查启动问题时，可以按固定链路追踪：复位原因、向量表地址、初始栈指针、Reset_Handler、数据段初始化、SystemInit、C 库初始化和 main。每一步都可以设置断点、查看寄存器或使用最小 GPIO/日志标记。若 main 未到达，先不要怀疑业务逻辑；优先检查镜像是否正确、向量表是否有效、栈是否落在可用 RAM、时钟和内存初始化是否完成。",
+      "example": "启动追踪表：\n[ ] 复位原因已读取\n[ ] 向量表可读\n[ ] SP 在有效 RAM\n[ ] Reset_Handler 到达\n[ ] .data/.bss 完成\n[ ] SystemInit 完成\n[ ] main 到达",
+      "note": "启动检查清单应作为项目文档的一部分保留。更换链接脚本、启动文件或芯片型号后，重新走一遍清单。",
+      "exercise": {
+        "id": "startup-order",
+        "prompt": "如果程序没有到达 main，第一类排查重点是什么？",
+        "options": ["启动链路、向量表和内存初始化", "先优化业务算法", "先修改用户界面", "先增加网络协议"],
+        "answer": 0,
+        "explanation": "main 之前的问题属于启动链路，需检查镜像、向量表、栈、数据段和系统初始化。"
+      }
+    },
+    {
+      "id": "reference",
+      "title": "资料来源与实践边界",
+      "text": "本课程参考 Arm Cortex-M 架构资料、CMSIS-Core 文档和芯片厂商启动文件的通用结构。CMSIS 可以帮助理解 NVIC、SysTick、SCB、设备头文件和系统初始化，但不保证不同芯片的时钟、内存和外设细节相同。进入具体项目时，应同时保存内核手册、芯片参考手册、数据手册、勘误表和链接脚本。",
+      "example": "建议核对顺序：\n1. Cortex-M 架构文档\n2. CMSIS-Core 文档\n3. 芯片参考手册\n4. 启动文件与链接脚本\n5. 调试器现场",
+      "note": "本课程不要求真实硬件。后续外设课程会在通用模型上练习 GPIO、UART、SPI、I2C、DMA 和驱动分层。",
+      "exercise": {
+        "id": "vendor-detail",
+        "prompt": "要确认某芯片 SRAM 的确切起始地址，最可靠的资料是什么？",
+        "options": ["通用博客的一行代码", "目标芯片官方参考手册或数据手册", "任意 MCU 的示例", "变量名"],
+        "answer": 1,
+        "explanation": "具体内存映射由目标芯片实现，必须以对应的官方资料为准。"
+      }
+    }
+  ]
+}

@@ -3,7 +3,7 @@ import { lstatSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
-import { bundleCode, modulesDir, profile, profileFile, verifyBundle, wasiPackage } from './c-wasm-bundle.mjs';
+import { bundleCode, modulesDir, profile, profileFile, pythonFile, readPythonAsset, verifyBundle, wasiPackage } from './c-wasm-bundle.mjs';
 import { candidatePaths, readLauncherPin, verifyLauncher } from './c-wasm-package.mjs';
 
 const workerPath = fileURLToPath(new URL('./c-wasm-worker.mjs', import.meta.url));
@@ -24,16 +24,20 @@ function available({ bundleRoot, launcherPath, pinPath, worker }) {
   }
 }
 
-function createWorker({ bundleRoot, launcherPath, pinPath, worker, task, pages, milliseconds, compileMilliseconds }) {
+function createWorker({ bundleRoot, launcherPath, pinPath, pythonPath, worker, task, pages, milliseconds, compileMilliseconds }) {
   if (!available({ bundleRoot, launcherPath, pinPath, worker })) return failure('backend-fault');
+  if (task.mode === 'run' && task.language === 'python' && !pythonPath) return failure('backend-fault');
   return new Promise(resolve => {
     const modules = join(bundleRoot, modulesDir);
     const readable = task.mode === 'compile' ? modules : join(modules, wasiPackage);
     const args = [
       '--permission', `--allow-fs-read=${worker}`, `--allow-fs-read=${readable}`,
       `--allow-fs-read=${fileURLToPath(bundleCode)}`, `--allow-fs-read=${join(bundleRoot, profileFile)}`,
+      ...(task.mode === 'run' && task.language === 'python' ? [`--allow-fs-read=${pythonPath}`] : []),
       `--max-old-space-size=${profile.limits.heapMiB}`, `--wasm-max-mem-pages=${pages}`,
-      worker, bundleRoot, String(pages)
+      // Keep optimizing-tier compilation outside this short-lived worker's shared Job budget.
+      ...(task.mode === 'compile' && task.language === 'cpp' ? ['--liftoff-only'] : []),
+      worker, bundleRoot, String(pages), ...(task.mode === 'run' && task.language === 'python' ? [pythonPath] : [])
     ];
     const child = spawn(launcherPath, [String(milliseconds), process.execPath, ...args], {
         cwd: tmpdir(),
@@ -82,14 +86,14 @@ function createWorker({ bundleRoot, launcherPath, pinPath, worker, task, pages, 
   });
 }
 
-export function createCWasmRunner({ bundleRoot, launcherPath, pinPath, worker = workerPath } = {}) {
+export function createCWasmRunner({ bundleRoot, launcherPath, pinPath, pythonPath, worker = workerPath } = {}) {
   let active = false;
   let pending;
   async function perform(task, options = {}) {
     active = true;
     try {
       return await createWorker({
-        bundleRoot, launcherPath, pinPath, worker, task,
+        bundleRoot, launcherPath, pinPath, pythonPath, worker, task,
         pages: options.pages ?? profile[task.mode].pages,
         milliseconds: options.milliseconds ?? profile[task.mode].milliseconds,
         compileMilliseconds: options.compileMilliseconds
@@ -109,14 +113,28 @@ export function createCWasmRunner({ bundleRoot, launcherPath, pinPath, worker = 
     });
   }
   return {
+    get languages() {
+      try {
+        if (pythonPath) {
+          readPythonAsset(pythonPath);
+          return ['c', 'cpp', 'python'];
+        }
+      } catch {
+        // A missing or modified optional interpreter must never run.
+      }
+      return ['c', 'cpp'];
+    },
     available() {
       return available({ bundleRoot, launcherPath, pinPath, worker });
     },
     compile(code, options) {
-      return enqueue({ mode: 'compile', code }, options);
+      return enqueue({ mode: 'compile', code, language: options?.language ?? 'c' }, options);
     },
     run(program, input = '', options) {
       return enqueue({ mode: 'run', program, input }, options);
+    },
+    runPython(code, input) {
+      return enqueue({ mode: 'run', language: 'python', code, input });
     }
   };
 }
@@ -124,7 +142,6 @@ export function createCWasmRunner({ bundleRoot, launcherPath, pinPath, worker = 
 export function openCWasmCandidate(destination) {
   const paths = candidatePaths(destination);
   return createCWasmRunner({
-    bundleRoot: paths.bundle, launcherPath: paths.launcher, pinPath: paths.pinPath,
-    worker: join(paths.runner, 'c-wasm-worker.mjs')
+    bundleRoot: paths.bundle, launcherPath: paths.launcher, pinPath: paths.pinPath, pythonPath: join(paths.runner, pythonFile)
   });
 }

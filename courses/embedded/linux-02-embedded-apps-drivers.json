@@ -1,0 +1,135 @@
+{
+  "course": "embedded-linux-apps",
+  "version": "embedded-linux-apps-1",
+  "title": "嵌入式 Linux 应用与驱动基础",
+  "symbol": "E",
+  "category": "Linux",
+  "lessons": [
+    {
+      "id": "architecture",
+      "title": "嵌入式 Linux 系统架构",
+      "text": "嵌入式 Linux 设备通常由 Bootloader、Linux 内核、设备树、根文件系统、初始化系统、驱动和应用组成。应用通过系统调用和设备接口使用硬件，驱动负责把硬件差异接入内核模型。移植时要先画出启动和依赖关系，再决定哪些功能放在内核、用户空间或专用守护进程，避免把所有逻辑都塞进驱动。",
+      "example": "Bootloader -> Kernel + DTB -> init -> services -> application",
+      "note": "本课程默认使用通用 Linux 接口，不绑定某个 SoC 或发行版；具体板卡属于后续扩展。",
+      "exercise": {
+        "id": "linux-layer",
+        "prompt": "设备驱动和用户应用的基本边界是什么？",
+        "options": ["驱动管理硬件，应用通过接口使用功能", "应用直接改任意寄存器", "驱动替代所有业务逻辑"],
+        "answer": 0,
+        "explanation": "边界清晰有助于安全、测试和跨硬件复用。"
+      }
+    },
+    {
+      "id": "boot-init",
+      "title": "启动流程、init 与服务",
+      "text": "内核启动后需要挂载根文件系统并启动第一个用户空间进程，通常称为 init。init 或 systemd 再按依赖启动日志、网络、设备服务和应用。服务要定义启动条件、重启策略、用户身份、资源限制和日志位置。启动顺序错误时，先确认根文件系统可用、init 路径正确，再看服务依赖和应用本身。",
+      "example": "内核 -> /sbin/init -> 挂载虚拟文件系统 -> 设备服务 -> 应用服务",
+      "note": "一个应用能手工运行不代表它适合作为启动服务，环境变量、工作目录和权限都可能不同。",
+      "exercise": {
+        "id": "init-role",
+        "prompt": "init 的核心职责是什么？",
+        "options": ["启动和管理用户空间服务", "编译内核", "替代设备树"],
+        "answer": 0,
+        "explanation": "init 是内核进入用户空间后的第一个管理者之一。"
+      }
+    },
+    {
+      "id": "userspace-gpio",
+      "title": "用户态访问 GPIO、I2C、SPI 与 UART",
+      "text": "Linux 已经为许多外设提供用户态接口，但具体节点和权限取决于内核配置、设备树和驱动。GPIO 可能通过 character device API，I2C 通过 /dev/i2c-*，SPI 通过 /dev/spidev*，UART 通过 /dev/tty*。应用必须检查节点能力、事务长度、超时和并发访问，不能只因为设备文件存在就认为硬件可用。",
+      "example": "ls -l /dev/i2c-*\nls -l /dev/spidev*\nls -l /dev/ttyS*\n/* 再根据接口 API 执行受控事务 */",
+      "note": "设备节点名称不是跨平台稳定的业务标识，应通过设备树别名、udev 规则或配置映射管理。",
+      "exercise": {
+        "id": "device-node",
+        "prompt": "设备节点存在能证明什么？",
+        "options": ["至少说明有一个用户态入口", "保证设备正常工作", "保证权限正确"],
+        "answer": 0,
+        "explanation": "驱动、硬件、电源、权限和配置仍可能有问题。"
+      }
+    },
+    {
+      "id": "device-model",
+      "title": "Linux 设备模型与 sysfs",
+      "text": "Linux 设备模型把设备、总线、驱动和类组织起来，sysfs 展示它们之间的关系。驱动注册后会根据匹配规则绑定设备，probe 中完成资源获取和初始化，remove 中释放资源。理解设备模型有助于解释为什么设备节点没有出现、驱动没有 probe 或模块卸载失败。不要把 sysfs 属性当成任意文本文件，它们背后通常有严格语义。",
+      "example": "设备 -> bus match -> driver.probe()\n/sys/bus/<bus>/devices\n/sys/bus/<bus>/drivers",
+      "note": "具体回调和结构体随内核版本变化，学习时以目标内核源码和官方文档为准。",
+      "exercise": {
+        "id": "probe",
+        "prompt": "驱动的 probe 通常在什么时候调用？",
+        "options": ["设备与驱动匹配后初始化资源", "每次打开 Shell", "编译器启动时"],
+        "answer": 0,
+        "explanation": "probe 是驱动绑定设备后的初始化入口。"
+      }
+    },
+    {
+      "id": "platform-driver",
+      "title": "Platform device 与 platform driver",
+      "text": "SoC 内部的内存映射外设通常不是可枚举总线设备，内核会通过设备树等描述创建 platform device，再由匹配的 platform driver 处理。驱动在 probe 中获取寄存器资源、中断、时钟和 GPIO，映射寄存器并注册用户接口。资源管理应使用内核提供的自动清理模式或明确的反向释放路径，避免 probe 失败留下半初始化状态。",
+      "example": "static const struct of_device_id ids[] = {\n    { .compatible = \"vendor,device\" },\n    { }\n};\nMODULE_DEVICE_TABLE(of, ids);",
+      "note": "compatible 字符串必须和设备树一致，最好使用厂商前缀和明确版本。",
+      "exercise": {
+        "id": "compatible",
+        "prompt": "设备树和 platform driver 如何匹配？",
+        "options": ["通过 compatible 等匹配信息", "通过文件大小", "通过随机数"],
+        "answer": 0,
+        "explanation": "匹配信息告诉内核哪个驱动能够处理该硬件节点。"
+      }
+    },
+    {
+      "id": "char-device",
+      "title": "字符设备、file_operations 与 ioctl",
+      "text": "字符设备为用户空间提供 open、read、write、poll 和 ioctl 等操作。驱动要验证用户指针、长度、状态和并发，决定阻塞或非阻塞行为，并在设备断开时唤醒等待者。ioctl 命令应有版本、方向、结构体大小和错误码约定。接口一旦发布就会影响应用兼容，宁可设计少而清晰，也不要暴露大量不可维护的寄存器细节。",
+      "example": "static const struct file_operations fops = {\n    .owner = THIS_MODULE,\n    .read = device_read,\n    .unlocked_ioctl = device_ioctl,\n};",
+      "note": "真实内核 API 会随版本和配置变化，本节重点是接口设计和安全检查。",
+      "exercise": {
+        "id": "ioctl-check",
+        "prompt": "ioctl 处理用户传入结构体时必须检查什么？",
+        "options": ["版本、大小、范围和指针有效性", "只检查命令名称", "不需要检查"],
+        "answer": 0,
+        "explanation": "用户输入不可信，结构体布局和长度必须严格验证。"
+      }
+    },
+    {
+      "id": "interrupt-dma",
+      "title": "驱动中的中断与 DMA",
+      "text": "内核驱动通常把硬件中断分成快速上半部和可延迟处理部分，避免在硬中断中执行阻塞工作。DMA 需要设置描述符、方向、缓存一致性和完成通知，错误时还要回收资源。应用看到的 read 或 poll 结果应建立在驱动已确认数据完整的基础上。排查性能问题时同时测量中断频率、批量大小、队列深度和用户态消费速度。",
+      "example": "硬中断：确认状态、记录事件、唤醒线程化处理\n线程化处理：读取状态、完成 DMA、提交数据",
+      "note": "架构和 API 随内核版本变化，先掌握原则，再对照目标内核的 DMA 和中断文档。",
+      "exercise": {
+        "id": "irq-work",
+        "prompt": "硬中断处理函数通常应避免什么？",
+        "options": ["阻塞和长时间复杂计算", "确认中断来源", "记录必要状态"],
+        "answer": 0,
+        "explanation": "硬中断路径需要短而可预测，复杂工作应延后。"
+      }
+    },
+    {
+      "id": "debug-deploy",
+      "title": "驱动调试、部署与恢复",
+      "text": "驱动问题排查从 dmesg、内核配置、设备树、模块依赖和 sysfs 绑定关系开始。确认 probe 是否成功、资源地址是否正确、中断是否到达，再看用户态调用。部署时要匹配内核版本和配置，模块签名策略也可能阻止加载。升级失败时要保留回滚路径和串口日志，避免把设备变成无法恢复的状态。",
+      "example": "dmesg | tail -n 100\nmodinfo my_driver\nls -l /sys/bus/platform/drivers/my_driver\ncat /proc/interrupts",
+      "note": "日志中可能包含设备信息和路径，分享前要清理敏感内容。",
+      "exercise": {
+        "id": "driver-first",
+        "prompt": "设备节点没有出现，第一批证据应该看什么？",
+        "options": ["dmesg、设备树匹配、sysfs 和模块状态", "只重启十次", "只看应用源代码"],
+        "answer": 0,
+        "explanation": "这些信息能判断驱动是否加载、匹配、probe 和注册接口。"
+      }
+    },
+    {
+      "id": "embedded-linux-lab",
+      "title": "综合实验：用户态设备服务",
+      "text": "本实验在模拟 Linux 环境中实现一个设备服务：读取配置，访问模拟 I2C 设备，提供 Unix Socket 查询和控制接口，把错误写入日志，并由服务管理器负责启动和重启。要求区分设备不存在、总线超时、参数错误和进程退出，加入权限和资源限制说明。没有真实板卡时也能完整验证用户态架构。",
+      "example": "device-service -> /dev/i2c-sim -> sensor parser\ncontrol-client -> Unix Socket -> device-service",
+      "note": "真实驱动接入前先把用户态服务和错误契约验证好，可以减少硬件联调范围。",
+      "exercise": {
+        "id": "service-contract",
+        "prompt": "用户态设备服务最应该稳定什么？",
+        "options": ["错误、状态和控制接口契约", "日志颜色", "设备外壳尺寸"],
+        "answer": 0,
+        "explanation": "稳定契约让上层应用和测试不依赖具体硬件实现。"
+      }
+    }
+  ]
+}

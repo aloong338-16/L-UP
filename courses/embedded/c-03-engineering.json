@@ -1,0 +1,135 @@
+{
+  "course": "embedded-c-engineering",
+  "version": "embedded-c-engineering-1",
+  "title": "C 工程实践：编译、链接、调试与测试",
+  "symbol": "🔧",
+  "category": "嵌入式基础",
+  "lessons": [
+    {
+      "id": "translation-pipeline",
+      "title": "从源码到可执行文件",
+      "text": "一个 C 文件通常经历预处理、编译、汇编和链接。预处理展开宏并处理 include；编译器把 C 翻译成汇编或中间形式；汇编器生成目标文件；链接器把多个目标文件和库组合成可执行文件。理解阶段有助于判断错误属于哪一层：宏展开错误出现在预处理附近，语法和类型错误出现在编译阶段，缺少函数定义通常是链接错误，程序启动后才出现的错误属于运行时问题。",
+      "example": "cc -std=c17 -Wall -Wextra -g -c sensor.c -o sensor.o\ncc sensor.o main.o -o app",
+      "note": "-c 只生成目标文件；最后一次命令才把目标文件链接成程序。-g 让调试器获得源码和变量信息。",
+      "exercise": {
+        "id": "compile-phase",
+        "prompt": "找不到某个函数的实现通常属于哪一阶段的错误？",
+        "options": ["链接阶段", "预处理阶段", "程序运行后"],
+        "answer": 0,
+        "explanation": "编译器可能已看到函数声明，但链接器找不到对应定义时会报链接错误。"
+      }
+    },
+    {
+      "id": "headers-modules",
+      "title": "头文件与模块化接口",
+      "text": "头文件描述模块对外提供的类型、常量和函数声明，源文件保存实现。include guard 或 #pragma once 可以防止同一头文件被重复展开。文件作用域的 static 函数和变量只在当前源文件可见，可以隐藏实现细节。公共头文件应尽量少依赖、命名稳定，并避免把可变的内部数据结构暴露给所有调用者。",
+      "example": "/* ring.h */\n#ifndef RING_H\n#define RING_H\n#include <stddef.h>\nint ring_push(const void *data, size_t size);\n#endif",
+      "note": "接口只承诺调用者需要知道的内容。实现中的数组大小、锁和内部状态应留在 .c 文件中。",
+      "exercise": {
+        "id": "header-guard",
+        "prompt": "头文件保护宏的主要目的是什么？",
+        "options": ["防止同一头文件在一个翻译单元中重复展开", "让程序自动联网", "替代链接器"],
+        "answer": 0,
+        "explanation": "重复声明和定义可能导致编译错误，保护宏可以阻止重复包含。"
+      }
+    },
+    {
+      "id": "warnings",
+      "title": "编译器警告与诊断",
+      "text": "警告是编译器发现的可疑行为，不应简单忽略。嵌入式项目通常会启用 -Wall、-Wextra、-Wpedantic，并根据编译器版本补充特定警告。警告不能证明程序正确，但能提前发现未使用变量、隐式转换、格式化参数不匹配和可能未初始化等问题。把警告当错误可以保持质量，但迁移旧项目时应先分类处理，避免为了清零而盲目关闭告警。",
+      "example": "cc -std=c17 -Wall -Wextra -Wpedantic -Wconversion -g main.c -o app",
+      "note": "不同编译器的告警集合不同。应在项目文档中固定编译器版本和选项，保证团队看到一致的诊断。",
+      "exercise": {
+        "id": "warning-policy",
+        "prompt": "处理编译器警告的正确做法是什么？",
+        "options": ["分类理解并修复真实问题", "全部关闭", "只改警告文字"],
+        "answer": 0,
+        "explanation": "告警是风险信号，应理解原因并修复或记录经过审查的例外。"
+      }
+    },
+    {
+      "id": "objects-symbols",
+      "title": "目标文件、符号与库",
+      "text": "目标文件包含机器码、符号表和重定位信息。静态库通常是多个目标文件的归档，链接时把需要的部分复制进最终程序；动态库在运行时或装载时共享。undefined reference 表示链接器需要某个符号但没有找到合适定义，multiple definition 表示同一符号出现了多个冲突定义。使用 nm、objdump 或 readelf 可以观察符号和段，帮助理解链接问题。",
+      "example": "ar rcs libsensor.a sensor.o\ncc main.o -L. -lsensor -o app\nnm app | head",
+      "note": "库的顺序可能影响传统链接器的解析，通常把依赖库放在使用它的目标文件之后。",
+      "exercise": {
+        "id": "static-library",
+        "prompt": "静态库在链接时通常发生什么？",
+        "options": ["需要的目标代码被复制进最终程序", "程序运行时自动下载源码", "所有源文件被删除"],
+        "answer": 0,
+        "explanation": "静态链接会把需要的目标代码放进可执行文件，运行时不再依赖该静态库文件。"
+      }
+    },
+    {
+      "id": "make-cmake",
+      "title": "Make 与 CMake",
+      "text": "Make 根据依赖关系判断哪些目标需要重新构建，适合描述明确的编译命令。CMake 是构建系统生成器，用目标、源文件、头文件目录、链接库和属性描述项目，再生成 Ninja 或 Makefile 等后端文件。现代 CMake 应优先使用 target_include_directories、target_compile_features 和 target_link_libraries，让属性跟着目标传播，避免全局变量造成隐式依赖。",
+      "example": "cmake_minimum_required(VERSION 3.20)\nproject(sensor C)\nadd_executable(sensor main.c sensor.c)\ntarget_compile_features(sensor PRIVATE c_std_17)\n",
+      "note": "CMakeLists.txt 描述项目，真正执行构建通常分为配置和构建两步：cmake -S . -B build，再 cmake --build build。",
+      "exercise": {
+        "id": "cmake-target",
+        "prompt": "现代 CMake 推荐把编译特性和头文件目录绑定到什么对象？",
+        "options": ["具体 target", "整个操作系统", "任意环境变量"],
+        "answer": 0,
+        "explanation": "绑定到 target 可以让依赖关系明确，并避免项目之间互相污染。"
+      }
+    },
+    {
+      "id": "gdb-basics",
+      "title": "GDB 基础调试",
+      "text": "调试器让你在程序运行过程中暂停执行、查看调用栈、检查变量和修改执行位置。最基本的流程是用带 -g 的程序启动 GDB，在 main 或可疑函数设置断点，使用 run、next、step、continue 逐步运行，使用 print 和 x 查看数据，使用 backtrace 查看调用链。优化编译可能让变量消失或执行顺序改变，遇到难以解释的现象可以用低优化 Debug 构建复现。",
+      "example": "gdb ./app\n(gdb) break main\n(gdb) run\n(gdb) next\n(gdb) print sensor\n(gdb) backtrace",
+      "note": "断点回答“什么时候停”，栈回溯回答“从哪里来到这里”，变量和内存检查回答“当前状态是什么”。",
+      "exercise": {
+        "id": "gdb-command",
+        "prompt": "想查看当前函数的调用链，应优先使用哪个 GDB 命令？",
+        "options": ["backtrace", "mkdir", "make clean"],
+        "answer": 0,
+        "explanation": "backtrace 会显示当前线程的栈帧和调用关系。"
+      }
+    },
+    {
+      "id": "failure-triage",
+      "title": "从错误现象到最小复现",
+      "text": "排查问题时先把现象变成可验证的描述：输入是什么、期望是什么、实际是什么、出现频率如何、最近改动是什么。然后把系统缩小到最小复现，逐层排除输入、算法、接口、资源和时序因素。不要一上来同时修改多个模块，否则无法知道哪次改动改变了结果。每次验证都记录假设、实验和结论，最后把修复变成回归测试。",
+      "example": "问题：接收 64 字节时偶发丢帧。\n假设：环形缓冲区满判断错误。\n实验：把容量改为 8，并记录 head/tail。\n结论：写指针覆盖未读数据。",
+      "note": "好的排障记录让别人能复现实验，而不是只留下“改了一个判断就好了”。",
+      "exercise": {
+        "id": "minimal-repro",
+        "prompt": "最小复现的主要价值是什么？",
+        "options": ["减少变量并验证假设", "让日志更长", "避免写测试"],
+        "answer": 0,
+        "explanation": "缩小问题范围后，实验结果更容易归因，也更容易形成自动化回归。"
+      }
+    },
+    {
+      "id": "tests",
+      "title": "测试、断言与回归",
+      "text": "单元测试验证一个函数或模块的输入输出，集成测试验证多个模块的协作，回归测试保证旧问题不会再次出现。边界值、空输入、最大长度、错误路径和重复调用往往比正常样例更容易暴露缺陷。断言适合表达开发阶段必须成立的内部不变量；对外部输入仍应返回错误，而不能依赖 assert 作为安全检查。",
+      "example": "assert(queue != NULL);\nif (length > sizeof frame) {\n    return ERROR_TOO_LARGE;\n}\n",
+      "note": "测试名称应说明行为和条件，例如 test_parser_rejects_short_frame，而不是 test1。",
+      "exercise": {
+        "id": "test-boundary",
+        "prompt": "协议解析器最应该优先测试哪一类输入？",
+        "options": ["边界和非法输入", "只有最漂亮的正常输入", "随机删除测试"],
+        "answer": 0,
+        "explanation": "边界和非法输入更容易触发长度、状态和错误处理缺陷。"
+      }
+    },
+    {
+      "id": "project-review",
+      "title": "工程复盘：多文件库与命令行工具",
+      "text": "本章把前面的能力组合成一个小型项目：实现一个可复用的环形缓冲区库，提供初始化、写入、读取和查看剩余空间的 API；再编写命令行工具模拟串口数据流，最后用测试覆盖空、满、回绕和非法长度。项目要包含 README、构建脚本、测试命令、错误处理和一份故障记录。完成项目比背诵命令更重要，因为工程能力来自重复的设计、验证和复盘。",
+      "example": "project/\n  include/ring.h\n  src/ring.c\n  app/main.c\n  tests/ring_test.c\n  CMakeLists.txt\n  README.md",
+      "note": "目录只是示例，重点是接口、实现、测试和文档分离。后续可以把同一项目迁移到嵌入式 C 课程中。",
+      "exercise": {
+        "id": "project-order",
+        "prompt": "一个可维护的小项目至少应同时包含什么？",
+        "options": ["接口、实现、构建和测试", "只有一个超长源文件", "只有截图"],
+        "answer": 0,
+        "explanation": "可维护性来自清晰边界、可重复构建和可验证行为。"
+      }
+    }
+  ]
+}

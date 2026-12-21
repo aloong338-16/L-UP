@@ -1,0 +1,121 @@
+{
+  "course": "embedded-build-quality",
+  "version": "embedded-build-quality-1",
+  "title": "嵌入式工程构建与质量实践",
+  "symbol": "B",
+  "category": "嵌入式工程",
+  "lessons": [
+    {
+      "id": "project-layout",
+      "title": "项目目录、模块与接口",
+      "text": "工程质量从目录和依赖方向开始。应用、驱动、平台适配、公共库和测试应有清晰边界；业务代码不应直接依赖某个芯片寄存器。目录结构不是装饰，它应让新成员知道代码在哪里、构建入口是什么、测试如何运行。每个模块都要有最小公共接口，内部实现尽量隐藏。",
+      "example": "app/\n  include/\n  src/\nplatform/\n  include/\n  src/\ntests/\nCMakeLists.txt",
+      "note": "目录可以不同，但依赖方向应稳定：应用 -> 接口 -> 适配层，而不是任意互相 include。",
+      "exercise": {
+        "id": "module-boundary",
+        "prompt": "模块化最先要解决什么问题？",
+        "options": ["明确职责和依赖方向", "增加目录数量", "隐藏所有错误"],
+        "answer": 0,
+        "explanation": "清晰边界让代码可替换、可测试，也降低修改的影响范围。"
+      }
+    },
+    {
+      "id": "compile-options",
+      "title": "编译标准、警告与构建类型",
+      "text": "构建系统要固定语言标准、警告、优化、调试信息和目标架构。Debug 便于观察和复现，Release 代表实际优化和资源条件，两者都应定期构建。不要把关键行为依赖在“开发者本机默认选项”上。编译选项应绑定到具体 target，并在构建日志或配置文件中可追踪。",
+      "example": "target_compile_features(app PRIVATE c_std_17)\ntarget_compile_options(app PRIVATE -Wall -Wextra)\ntarget_compile_definitions(app PRIVATE LOG_LEVEL=2)",
+      "note": "一条全局编译选项可能污染测试、第三方库和其他目标，优先使用 target 级配置。",
+      "exercise": {
+        "id": "debug-release",
+        "prompt": "为什么 Debug 和 Release 都需要构建？",
+        "options": ["验证可调试性和真实优化条件", "只为让目录更复杂", "Release 不需要测试"],
+        "answer": 0,
+        "explanation": "优化可能改变时序和布局，两个构建都应经过验证。"
+      }
+    },
+    {
+      "id": "toolchain-file",
+      "title": "交叉编译工具链文件",
+      "text": "交叉编译是在主机上生成目标设备可运行的程序。工具链文件通常描述编译器、目标系统、架构、搜索路径和是否可以执行目标程序。sysroot 提供目标头文件和库，不能把主机 /usr/include 随意混入。配置阶段先验证编译器能生成目标格式，再逐步加入平台库和链接脚本。",
+      "example": "set(CMAKE_SYSTEM_NAME Generic)\nset(CMAKE_C_COMPILER arm-none-eabi-gcc)\nset(CMAKE_TRY_COMPILE_TARGET_TYPE STATIC_LIBRARY)",
+      "note": "具体编译器前缀和参数取决于目标工具链；课程先讲结构，不绑定厂商。",
+      "exercise": {
+        "id": "cross-compile",
+        "prompt": "sysroot 的主要作用是什么？",
+        "options": ["提供目标系统的头文件和库", "保存 Git 分支", "自动生成设备树"],
+        "answer": 0,
+        "explanation": "sysroot 让编译器使用目标环境的开发文件，而不是误用主机文件。"
+      }
+    },
+    {
+      "id": "linker-script",
+      "title": "链接脚本与内存布局",
+      "text": "链接脚本把代码、只读数据、已初始化数据、BSS 和特殊段放到目标地址空间。MCU 的 Flash 和 RAM 地址不同，启动代码还要把需要运行在 RAM 的数据复制到正确位置。查看 map 文件可以确认每个段的大小和地址，发现栈、堆或缓冲区是否超出预算。不要只看编译是否成功，链接成功也可能意味着段布局不符合硬件要求。",
+      "example": "MEMORY {\n  FLASH (rx) : ORIGIN = 0x08000000, LENGTH = 256K\n  RAM   (rwx): ORIGIN = 0x20000000, LENGTH = 64K\n}",
+      "note": "示例地址只是说明格式，实际值必须来自目标芯片手册。",
+      "exercise": {
+        "id": "map-file",
+        "prompt": "map 文件最适合用来检查什么？",
+        "options": ["段地址、符号和内存占用", "网络密码", "按键抖动"],
+        "answer": 0,
+        "explanation": "map 文件能帮助定位内存布局和大对象，支持固件容量分析。"
+      }
+    },
+    {
+      "id": "tests-ci",
+      "title": "CTest、持续集成与可复现构建",
+      "text": "自动化构建应在干净目录中从固定输入开始，运行编译器警告、单元测试、静态检查和打包步骤。CTest 可以把测试注册到构建系统，CI 则在每次提交或合并请求时执行同一套命令。可复现构建还要记录工具链版本、依赖版本、编译选项和生成时间策略。失败时保留日志和产物，方便定位环境问题。",
+      "example": "cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug\ncmake --build build\nctest --test-dir build --output-on-failure",
+      "note": "CI 不应只测试主机 Debug 构建，至少要覆盖目标配置或使用交叉编译检查。",
+      "exercise": {
+        "id": "ci-purpose",
+        "prompt": "持续集成最直接的价值是什么？",
+        "options": ["尽早发现构建和回归问题", "替代设计", "让代码自动变正确"],
+        "answer": 0,
+        "explanation": "CI 用重复、及时的检查减少问题积累，但不能替代设计和审查。"
+      }
+    },
+    {
+      "id": "static-rules",
+      "title": "代码规范、静态检查与审查",
+      "text": "编码规则应服务于可读性、可维护性和风险控制。团队要固定规则版本、工具、检查范围和偏差流程，避免“每个人理解不同”。静态检查结果需要分类：真实缺陷、误报、设计例外和工具配置问题。代码审查关注接口、错误路径、并发、资源和测试，不只看格式。",
+      "example": "审查清单：输入边界、所有权、错误码、超时、并发、日志、测试、升级兼容。",
+      "note": "规则越多不一定越好，重要的是团队能稳定执行并解释例外。",
+      "exercise": {
+        "id": "review-focus",
+        "prompt": "嵌入式代码审查不应只看什么？",
+        "options": ["还要看错误路径、资源和并发", "只看缩进", "只看文件名"],
+        "answer": 0,
+        "explanation": "真实风险往往出现在边界、故障和时序，而不只是格式。"
+      }
+    },
+    {
+      "id": "release",
+      "title": "版本、变更日志与发布物",
+      "text": "发布固件或软件包时，至少记录版本、源码提交、工具链、配置、依赖、构建时间和校验值。变更日志说明行为变化、已知问题和升级注意事项。升级包应有完整性校验，必要时还要有签名和回滚策略。开发目录中的临时文件和个人配置不能混入发布物。",
+      "example": "release.json:\nversion, git_commit, toolchain, config_hash, artifact_sha256",
+      "note": "校验值能发现损坏，签名才能帮助验证来源；两者不要混为一谈。",
+      "exercise": {
+        "id": "release-fields",
+        "prompt": "发布物为什么要记录源码提交和工具链版本？",
+        "options": ["便于复现和追溯", "让程序运行更快", "替代测试"],
+        "answer": 0,
+        "explanation": "版本和工具链信息让团队知道产物是如何生成的。"
+      }
+    },
+    {
+      "id": "build-lab",
+      "title": "综合实验：可复现固件构建",
+      "text": "本实验创建一个包含应用、平台接口、模拟实现和测试的 CMake 项目。要求提供 Debug 和 Release 配置，输出 map 或大小报告，运行 CTest，生成带版本和哈希的发布目录，并在干净目录重建验证。最后故意改动一个编译选项，比较产物差异并解释原因。",
+      "example": "build/\nrelease/\n  app.bin\n  manifest.json\n  checksums.txt",
+      "note": "实验重点是把构建过程写成命令和文件，而不是依赖 IDE 的一次性按钮。",
+      "exercise": {
+        "id": "repro-build",
+        "prompt": "可复现构建的关键是什么？",
+        "options": ["固定输入、工具链和命令", "只在一台电脑上点击构建", "删除版本信息"],
+        "answer": 0,
+        "explanation": "只有输入和环境可追踪，其他人才能重复生成并比较产物。"
+      }
+    }
+  ]
+}

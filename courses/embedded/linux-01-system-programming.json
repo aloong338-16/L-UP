@@ -1,0 +1,149 @@
+{
+  "course": "embedded-linux-system",
+  "version": "embedded-linux-system-1",
+  "title": "Linux 系统编程",
+  "symbol": "S",
+  "category": "Linux",
+  "lessons": [
+    {
+      "id": "file-descriptor",
+      "title": "文件描述符与系统调用",
+      "text": "Linux 把打开的文件、设备、管道和 Socket 都抽象为文件描述符。open 返回一个整数句柄，read 和 write 通过它传输字节，close 释放资源。系统调用可能被信号中断、只处理部分数据或返回错误，因此不能假设一次 read 就完成请求。程序要记录返回值、errno 和资源关闭路径。",
+      "example": "int fd = open(\"data.bin\", O_RDONLY);\nssize_t n = read(fd, buffer, sizeof buffer);\nclose(fd);",
+      "note": "fd 为 -1 表示打开失败；read 返回 0 通常表示文件结束，对设备则要看具体接口语义。",
+      "exercise": {
+        "id": "fd-abstraction",
+        "prompt": "Linux 为什么把设备和普通文件都用文件描述符表示？",
+        "options": ["提供统一的读写和生命周期接口", "保证所有设备速度相同", "自动生成驱动"],
+        "answer": 0,
+        "explanation": "统一抽象让应用可以用相似方式处理文件、设备、管道和 Socket。"
+      }
+    },
+    {
+      "id": "io-errors",
+      "title": "部分读写、errno 与重试",
+      "text": "read/write 的返回值表示本次实际处理的字节数，可能小于请求长度。设备、管道、Socket 和非阻塞文件尤其常见部分读写。错误返回 -1 时通过 errno 了解原因，但 errno 只对紧接着的失败调用有意义。重试要区分 EINTR、EAGAIN、永久错误和设备断开，并设置上限或超时。",
+      "example": "size_t sent = 0;\nwhile (sent < length) {\n    ssize_t n = write(fd, data + sent, length - sent);\n    if (n > 0) sent += (size_t)n;\n    else if (n < 0 && errno == EINTR) continue;\n    else return -1;\n}",
+      "note": "不要在 n == 0 时无限循环；要根据文件类型和接口约定处理。",
+      "exercise": {
+        "id": "partial-write",
+        "prompt": "write 返回小于请求长度时应该怎么办？",
+        "options": ["按返回值推进并继续处理剩余数据", "假设数据全部写完", "关闭编译器"],
+        "answer": 0,
+        "explanation": "返回值是实际完成的字节数，剩余部分需要按接口策略继续或报错。"
+      }
+    },
+    {
+      "id": "process-control",
+      "title": "fork、exec 与 wait",
+      "text": "fork 创建一个子进程，子进程获得独立的地址空间视图；exec 用新程序替换当前进程映像；父进程通过 wait 或 waitpid 回收子进程并读取退出状态。fork 后要注意文件描述符、缓冲区和多线程限制，exec 失败时才会返回。服务程序还要处理子进程退出，避免僵尸进程。",
+      "example": "pid_t pid = fork();\nif (pid == 0) {\n    execl(\"/bin/echo\", \"echo\", \"hello\", (char *)NULL);\n    _exit(127);\n}\nwaitpid(pid, NULL, 0);",
+      "note": "子进程调用 exec 失败时使用 _exit，避免重复刷新父进程复制过来的 stdio 缓冲区。",
+      "exercise": {
+        "id": "exec",
+        "prompt": "exec 的主要作用是什么？",
+        "options": ["用另一个程序替换当前进程映像", "创建网络地址", "只修改文件权限"],
+        "answer": 0,
+        "explanation": "exec 成功后当前进程继续使用原 PID，但代码和数据被新程序替换。"
+      }
+    },
+    {
+      "id": "ipc",
+      "title": "管道、FIFO、Unix Socket 与共享内存",
+      "text": "进程间通信有不同取舍。管道适合父子或简单单向流，FIFO 可以让无亲缘进程使用文件路径连接，Unix Socket 支持双向通信和更复杂的客户端服务模型，共享内存提供高吞吐但需要额外同步。选择机制前先说明消息边界、数据量、生命周期和故障恢复。所有 IPC 都要处理对端退出、缓冲区满和权限。",
+      "example": "pipe(fds);\n/* fds[0] 读，fds[1] 写；关闭不用的一端很重要 */",
+      "note": "忘记关闭管道不用的一端可能导致读端永远等不到 EOF。",
+      "exercise": {
+        "id": "ipc-choice",
+        "prompt": "共享内存为什么仍需要同步机制？",
+        "options": ["共享数据本身不包含并发顺序", "共享内存自动排队", "共享内存只能读"],
+        "answer": 0,
+        "explanation": "共享内存提供共同地址，不自动解决互斥、可见性和消息边界。"
+      }
+    },
+    {
+      "id": "threads",
+      "title": "pthread、锁与条件变量",
+      "text": "线程共享同一进程地址空间，通信方便但也更容易产生竞态。互斥锁保护共享不变量，条件变量让线程在条件不满足时睡眠并在状态变化后唤醒。等待条件变量必须使用 while 重新检查条件，因为可能出现虚假唤醒或多个线程竞争。线程函数结束后要 join 或明确分离，避免资源泄漏。",
+      "example": "pthread_mutex_lock(&mutex);\nwhile (!ready) pthread_cond_wait(&cond, &mutex);\nconsume();\npthread_mutex_unlock(&mutex);",
+      "note": "锁保护的是条件和相关数据，而不是某一行代码；设计时先写不变量。",
+      "exercise": {
+        "id": "cond-while",
+        "prompt": "条件变量等待为什么通常放在 while 中？",
+        "options": ["唤醒后必须重新验证条件", "while 会自动加锁", "防止编译器生成代码"],
+        "answer": 0,
+        "explanation": "虚假唤醒和多线程竞争都要求醒来后重新检查共享状态。"
+      }
+    },
+    {
+      "id": "socket",
+      "title": "TCP/UDP Socket",
+      "text": "服务器通常创建 socket、bind、listen、accept，客户端创建 socket、connect；UDP 则可以使用 sendto/recvfrom。TCP 是字节流，应用需要组包；UDP 是数据报，应用需要处理丢包、重复和来源验证。Socket 的阻塞、超时、关闭和错误状态要写进接口，不能把网络不可用当成程序异常退出。",
+      "example": "int fd = socket(AF_INET, SOCK_STREAM, 0);\nbind(fd, ...);\nlisten(fd, 8);\nint client = accept(fd, ...);",
+      "note": "生产服务还要设置地址复用、监听队列、连接上限和关闭策略。",
+      "exercise": {
+        "id": "tcp-message",
+        "prompt": "TCP 服务为什么不能把一次 recv 当成完整请求？",
+        "options": ["TCP 没有应用消息边界", "TCP 只返回错误", "TCP 自动压缩数据"],
+        "answer": 0,
+        "explanation": "必须按协议长度或分隔符读取完整请求。"
+      }
+    },
+    {
+      "id": "epoll",
+      "title": "select、poll 与 epoll",
+      "text": "当服务需要同时等待多个文件描述符时，可以使用 select、poll 或 epoll。它们都需要区分可读、可写、错误和挂断事件，并正确处理非阻塞模式。epoll 常用于较多连接，但不是“加上就更快”，事件生命周期、边沿触发和读空缓冲区都需要严格实现。先用阻塞单连接模型理解协议，再引入多路复用。",
+      "example": "int ready = epoll_wait(epfd, events, MAX_EVENTS, timeout_ms);\nfor (int i = 0; i < ready; ++i) {\n    /* 读取直到 EAGAIN，或按事件策略处理 */\n}",
+      "note": "边沿触发模式下如果没有读到 EAGAIN，可能再也收不到下一次事件。",
+      "exercise": {
+        "id": "epoll-edge",
+        "prompt": "边沿触发 epoll 读取数据时通常要做到什么？",
+        "options": ["持续读取直到 EAGAIN", "只读一个字节", "关闭文件描述符"],
+        "answer": 0,
+        "explanation": "边沿触发通知状态变化，必须把当前可读数据处理到不能再读。"
+      }
+    },
+    {
+      "id": "serial-termios",
+      "title": "TTY、串口与 termios",
+      "text": "Linux 串口通常通过 /dev/tty* 设备节点访问，termios 配置波特率、数据位、校验、停止位、阻塞和原始模式。串口读写仍可能部分完成或超时，设备拔出会产生错误。调试时同时检查设备节点权限、线缆、电平、对端参数和内核日志。不要把串口输出的乱码直接归因于编码，波特率和硬件流控也很常见。",
+      "example": "struct termios tty;\ntcgetattr(fd, &tty);\ncfsetispeed(&tty, B115200);\ncfsetospeed(&tty, B115200);\ntcsetattr(fd, TCSANOW, &tty);",
+      "note": "不同设备可能需要 RTS/CTS、原始模式或特定的超时配置。",
+      "exercise": {
+        "id": "serial-debug",
+        "prompt": "串口乱码排查不应只看什么？",
+        "options": ["还要检查波特率、校验、流控和电气连接", "只改文件名", "只重启 Shell"],
+        "answer": 0,
+        "explanation": "串口问题跨越配置和物理层，不能只从字符编码猜测。"
+      }
+    },
+    {
+      "id": "proc-sysfs-ioctl",
+      "title": "procfs、sysfs、ioctl 与 mmap",
+      "text": "用户空间可以通过 /proc 读取进程和内核信息，通过 sysfs 观察设备模型和属性。ioctl 适合传递不适合 read/write 的设备控制请求，但命令编号、结构体布局和兼容性必须稳定。mmap 可以把文件或设备区域映射到进程地址空间，性能高但更容易踩越界、缓存一致性和权限边界。接口设计要明确谁拥有内存、何时有效以及失败如何返回。",
+      "example": "int flags = 0;\nioctl(fd, DEVICE_GET_FLAGS, &flags);\nvoid *map = mmap(NULL, length, PROT_READ, MAP_SHARED, fd, offset);",
+      "note": "设备驱动的 ioctl 和 mmap 是安全边界，用户输入必须经过严格长度和范围检查。",
+      "exercise": {
+        "id": "ioctl-purpose",
+        "prompt": "ioctl 适合表达什么？",
+        "options": ["设备的控制操作和特殊参数", "替代所有文件读取", "只用于图像压缩"],
+        "answer": 0,
+        "explanation": "ioctl 常用于设备特有的控制请求，但接口必须稳定和可校验。"
+      }
+    },
+    {
+      "id": "system-lab",
+      "title": "综合实验：串口采集守护进程",
+      "text": "实现一个 Linux 用户空间守护进程：打开串口，按长度和 CRC 解析帧，将结果写入日志，并通过 Unix Socket 提供查询接口。进程要处理 SIGTERM，串口断开后退避重连，查询客户端超时不阻塞采集。测试时使用伪终端或模拟输入，不要求真实设备。",
+      "example": "采集线程/事件循环 -> parser -> ring buffer -> logger\nUnix Socket -> status/query",
+      "note": "综合实验把文件描述符、串口、协议、线程或 epoll 和故障处理放在一个可测试的应用里。",
+      "exercise": {
+        "id": "daemon-stop",
+        "prompt": "守护进程收到 SIGTERM 后应优先做什么？",
+        "options": ["停止接收新工作并清理资源", "忽略信号继续写入", "立即删除日志"],
+        "answer": 0,
+        "explanation": "优雅退出要关闭设备、保存必要状态并让系统知道进程已结束。"
+      }
+    }
+  ]
+}

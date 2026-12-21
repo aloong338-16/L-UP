@@ -1,0 +1,313 @@
+{
+  "course": "embedded-linux-porting",
+  "version": "embedded-linux-porting-1",
+  "title": "嵌入式 Linux 系统移植",
+  "symbol": "移",
+  "category": "嵌入式 Linux",
+  "lessons": [
+    {
+      "id": "overview",
+      "title": "系统移植到底在做什么",
+      "text": "嵌入式 Linux 系统移植，是把一个通用的软件系统调整为能够在特定处理器、开发板和存储介质上启动并稳定运行。它不是简单地把 Linux 源码编译一次，而是要让启动链、内核、设备树、根文件系统、驱动、应用和启动参数彼此匹配。\n\n可以把系统拆成几层：芯片上电后执行的 Boot ROM，负责装载下一阶段代码；可选的 SPL/TPL，负责初始化少量硬件并装载 U-Boot；U-Boot，负责选择启动介质、加载内核和设备树；Linux 内核，负责内存、进程、驱动和文件系统；根文件系统，提供 init、命令、配置和应用；用户应用，完成产品功能。\n\n本课程不绑定某一块开发板。练习使用通用目录、配置片段和镜像命令，重点是建立可迁移的思路。真实项目中，芯片型号、DDR、存储器、串口、启动介质和厂商补丁都会改变细节，因此每次移植都要先确认硬件手册、板级文档和现有启动日志。",
+      "example": "上电\n  -> Boot ROM\n  -> SPL/TPL（如果项目需要）\n  -> U-Boot\n  -> Linux kernel + device tree\n  -> root filesystem\n  -> /sbin/init\n  -> product application",
+      "note": "这条链中任意一层都可能导致“没有输出”“内核启动后死机”或“进入内核但找不到根文件系统”。排查时要先判断最后一个已经确认成功的阶段，而不是一开始就修改所有配置。",
+      "exercise": {
+        "id": "overview-check",
+        "prompt": "如果串口日志已经显示 Linux kernel 解压完成，但随后提示无法挂载 root filesystem，最应该先检查哪一层？",
+        "options": ["Boot ROM 是否读取了芯片型号", "根文件系统镜像、root 参数和存储分区", "用户应用的界面颜色"],
+        "answer": 1,
+        "explanation": "内核已经开始运行，问题范围应优先缩小到 root 参数、存储介质、文件系统格式和根文件系统内容。"
+      }
+    },
+    {
+      "id": "toolchain",
+      "title": "主机环境与交叉工具链",
+      "text": "嵌入式目标机通常没有足够资源直接编译完整系统，因此我们在主机上使用交叉工具链生成目标机可以运行的程序。交叉工具链至少包含编译器、汇编器、链接器、归档工具、C 运行库和头文件。工具链名称中的架构、厂商、操作系统和 ABI 信息决定了输出文件适用于哪里。\n\n常见变量包括 ARCH、CROSS_COMPILE、PATH、SYSROOT 和目标架构特有的编译选项。CROSS_COMPILE 通常是工具名前缀，例如 aarch64-linux-gnu-，最终会调用 aarch64-linux-gnu-gcc、aarch64-linux-gnu-ld 等程序。不要只凭文件名判断工具链是否正确，应使用编译器的 --version、-dumpmachine 和简单的 hello world 验证。\n\n主机工具链和目标工具链要分清。主机工具链生成在主机上运行的工具；目标工具链生成在目标板上运行的程序。Buildroot 或 Yocto 生成的 SDK 还会提供 sysroot，里面放着目标系统的头文件和库。编译应用时要确保头文件、库和运行时 ABI 来自同一套系统，避免“编译成功、目标机启动时报错”。",
+      "example": "export ARCH=arm64\nexport CROSS_COMPILE=aarch64-linux-gnu-\n${CROSS_COMPILE}gcc --version\n${CROSS_COMPILE}gcc -dumpmachine\nprintf '#include <stdio.h>\\nint main(void){puts(\"hello\");}' > hello.c\n${CROSS_COMPILE}gcc hello.c -o hello\nfile hello",
+      "note": "示例中的前缀只是占位符。真实项目必须使用与目标 CPU、ABI 和用户空间匹配的工具链。file 命令只能帮助确认架构，不能证明目标系统一定具备所需的动态库。",
+      "exercise": {
+        "id": "toolchain-check",
+        "prompt": "CROSS_COMPILE 变量最主要的用途是什么？",
+        "options": ["指定目标板的 IP 地址", "指定交叉编译工具的公共前缀", "指定根文件系统的压缩算法"],
+        "answer": 1,
+        "explanation": "构建脚本通过 CROSS_COMPILE 找到目标架构的 gcc、ld、ar 等工具。"
+      }
+    },
+    {
+      "id": "boot-chain",
+      "title": "Boot ROM、SPL、U-Boot 与启动链",
+      "text": "启动链是系统移植的第一条主线。芯片上电后通常先执行片内 Boot ROM，它会根据启动引脚、熔丝或固定策略从某种介质读取第一阶段程序。第一阶段可能是 SPL/TPL，也可能直接是 U-Boot。由于片内 SRAM 很小，早期代码往往只完成时钟、引脚、串口和 DDR 的最低限度初始化，然后把更大的 U-Boot 载入 DDR。\n\nU-Boot 进一步初始化设备，提供命令行和环境变量，并把内核、设备树以及可选的 initramfs 放到内存中。随后它通过 bootargs 把控制台、根设备、根文件系统类型和调试选项传递给 Linux。现代 U-Boot 还可能通过 bootflow、extlinux.conf 或 distro boot 规则寻找启动配置。\n\n移植启动链时不要把所有问题都归到 Linux。若完全没有串口输出，可能卡在 Boot ROM、SPL、DDR 初始化或串口引脚；若能进入 U-Boot 但启动内核失败，应查看加载地址、文件大小、镜像格式、设备树地址和 bootargs。",
+      "example": "=> printenv bootcmd\n=> printenv bootargs\n=> fatload mmc 0:1 ${kernel_addr_r} Image\n=> fatload mmc 0:1 ${fdt_addr_r} board.dtb\n=> setenv bootargs 'console=ttyS0,115200 root=/dev/mmcblk0p2 rootwait rw'\n=> booti ${kernel_addr_r} - ${fdt_addr_r}",
+      "note": "命令名称和环境变量会因架构、U-Boot 配置及启动介质而变化。示例用于理解启动顺序，不应直接复制到未知板卡。",
+      "exercise": {
+        "id": "boot-chain-check",
+        "prompt": "如果能进入 U-Boot 命令行，但执行 booti 后没有 Linux 日志，优先应检查什么？",
+        "options": ["内核加载地址、设备树地址和 bootargs", "应用程序的 GUI 布局", "Linux 用户的密码复杂度"],
+        "answer": 0,
+        "explanation": "此时 Boot ROM、早期加载器和 U-Boot 至少已经工作，应先确认内核、设备树是否正确加载且地址不冲突。"
+      }
+    },
+    {
+      "id": "uboot-env",
+      "title": "U-Boot 环境变量与启动配置",
+      "text": "U-Boot 环境变量把启动策略从编译好的程序中分离出来。常见变量包括 bootcmd、bootargs、kernel_addr_r、fdt_addr_r、ramdisk_addr_r、console、root 和 boot_targets。通过这些变量，可以在不重新编译 U-Boot 的情况下更换启动介质、内核文件、设备树或根文件系统分区。\n\n环境变量通常保存在 SPI-NOR、eMMC、SD 卡或其他持久介质中，也可以使用默认环境。调试时要记录 printenv 的完整结果，尤其要注意变量是否来自旧板卡、是否包含错误的分区编号、是否覆盖了自动生成的 bootargs。\n\n更可靠的做法是把启动配置写成可审查的脚本或 extlinux.conf，而不是只在命令行里临时修改。启动配置应该明确内核、设备树、initramfs、root 设备和控制台。修改前先保存原始环境，确认可以通过 reset 或恢复默认值回退。",
+      "example": "setenv bootargs 'console=${console},115200 earlycon root=${root} rootwait rw loglevel=7'\nsaveenv\nprintenv bootargs",
+      "note": "saveenv 会改变持久化环境，错误的环境可能让设备无法启动。批量生产时应使用版本化配置和可恢复的默认环境，而不是依赖个人手工输入。",
+      "exercise": {
+        "id": "uboot-env-check",
+        "prompt": "为什么要把 U-Boot 启动配置保存为脚本或 extlinux.conf？",
+        "options": ["为了让配置可审查、可复现和可回退", "为了关闭 Linux 内核的内存管理", "为了把所有驱动编译进 Boot ROM"],
+        "answer": 0,
+        "explanation": "文本化配置便于版本管理、复现和批量部署，也更容易发现分区和地址错误。"
+      }
+    },
+    {
+      "id": "kernel-source",
+      "title": "Linux 内核源码、配置与补丁",
+      "text": "Linux 内核移植通常从一个已支持相近 SoC 或开发板的版本开始，而不是从空白源码开始。需要先确认内核版本、架构目录、默认配置、设备树目录、厂商补丁和驱动依赖。内核版本越新不一定越适合产品，关键是芯片支持、维护周期、已有补丁和工具链是否匹配。\n\n配置文件决定哪些功能编译进内核、哪些编译为模块以及哪些完全关闭。defconfig 提供架构或板级的起点，menuconfig 用于交互修改，savedefconfig 用于生成精简配置。配置变化要通过版本控制保存，避免只依赖 .config 这个临时文件。\n\n移植时应把厂商补丁拆成可理解的类别：架构支持、时钟/电源、串口、存储、网络、显示、设备树和产品功能。每次只引入一组变化，并记录编译命令、工具链版本和预期日志，出现问题时才能回退和比较。",
+      "example": "make ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- defconfig\nmake ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- menuconfig\nmake ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- savedefconfig\nmake ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- -j$(nproc) Image dtbs modules",
+      "note": "不同架构的目标名称不同，某些项目还需要指定 LOADADDR、Image.gz、uImage 或厂商构建脚本。不要把示例命令当成所有平台的固定命令。",
+      "exercise": {
+        "id": "kernel-config-check",
+        "prompt": "savedefconfig 的主要价值是什么？",
+        "options": ["生成只包含与默认配置不同的精简配置", "把内核转换成根文件系统", "清空所有驱动配置"],
+        "answer": 0,
+        "explanation": "精简配置便于审查和维护，通常比直接提交完整 .config 更适合版本管理。"
+      }
+    },
+    {
+      "id": "kernel-build",
+      "title": "内核编译产物与加载关系",
+      "text": "内核构建不只是得到一个名为 Image 的文件。还可能得到压缩内核、U-Boot 镜像、设备树二进制、模块、System.map、.config 和编译信息。U-Boot 需要的镜像格式取决于 bootm、booti 或 bootz 等启动命令；设备树必须与内核和目标硬件匹配；模块必须安装到与内核版本一致的目录。\n\n编译完成后应检查架构、入口信息、压缩格式和依赖。不要只看 make 返回成功。还要确认设备树是否进入 arch/*/boot/dts，模块是否安装到目标根文件系统，内核是否开启了根文件系统所需的存储、分区和文件系统驱动。\n\n调试阶段可以先使用较大的 initramfs 或 NFS root，让内核先启动起来，再逐步切换到最终存储介质。这样能把“内核没启动”和“根文件系统没挂载”分成两个问题。",
+      "example": "file arch/arm64/boot/Image\nfile arch/arm64/boot/dts/vendor/board.dtb\nmake ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- modules_install INSTALL_MOD_PATH=$ROOTFS",
+      "note": "modules_install 会把模块安装到目标目录，必须保证 ROOTFS 是临时工作目录而不是正在使用的宿主系统目录。",
+      "exercise": {
+        "id": "kernel-artifact-check",
+        "prompt": "为什么设备树文件必须和内核、目标硬件一起核对？",
+        "options": ["设备树描述硬件资源和连接关系，错误会导致驱动探测或地址中断配置失败", "设备树只负责显示开机图片", "设备树会替代所有用户应用"],
+        "answer": 0,
+        "explanation": "设备树是内核了解板级硬件的结构化描述，必须与实际硬件和驱动绑定关系一致。"
+      }
+    },
+    {
+      "id": "device-tree-model",
+      "title": "设备树的结构和硬件描述模型",
+      "text": "设备树把不可通过运行时枚举得到的板级信息传给内核。它描述 CPU、内存、总线、外设、时钟、中断、GPIO、DMA、regulator 和设备之间的引用关系。设备树不是驱动程序，也不是任意配置文件；驱动仍然负责实际寄存器操作和运行时逻辑。\n\n设备树节点通常包含 compatible、reg、interrupts、clocks、resets、pinctrl-0、status 等属性。compatible 用于匹配驱动，reg 描述寄存器范围，interrupts 描述中断，status 可以启用或禁用节点。phandle 和引用语法用于把设备连接到时钟、复位、GPIO 或电源控制器。\n\n编写设备树时先从 SoC 的 dtsi 和已有板级 dts 阅读继承关系，再添加板上差异。不要复制一大段节点而不理解覆盖规则。设备树编译器会检查语法，但不能证明寄存器地址、时钟编号或中断号正确，最终还要结合芯片手册和启动日志验证。",
+      "example": "/dts-v1/;\n\n&uart0 {\n    pinctrl-names = \"default\";\n    pinctrl-0 = <&uart0_pins>;\n    status = \"okay\";\n};\n\nleds {\n    compatible = \"gpio-leds\";\n    status = \"okay\";\n};",
+      "note": "示例只展示结构和覆盖思路，pinctrl、GPIO 控制器和节点名称必须根据目标 SoC 的绑定文档填写。",
+      "exercise": {
+        "id": "dts-model-check",
+        "prompt": "设备树中的 compatible 属性主要用于什么？",
+        "options": ["让内核根据匹配字符串选择驱动", "压缩根文件系统", "保存 U-Boot 密码"],
+        "answer": 0,
+        "explanation": "驱动通常通过 compatible 与设备树节点匹配，匹配后才会进行 probe。"
+      }
+    },
+    {
+      "id": "device-tree-writing",
+      "title": "设备树编写、覆盖与验证",
+      "newStage": true,
+      "text": "设备树文件通常分为 SoC 级 dtsi、板级 dts 和可选 overlay。SoC 级文件描述芯片共有的控制器和地址，板级文件描述具体连接、引脚和启用状态。板级 dts 可以通过 &label 修改已有节点，也可以新增节点。overlay 则适合可选硬件，但要确认启动链是否支持加载和合并。\n\n编写前先画出资源关系：外设使用哪个时钟、复位、引脚复用、中断、DMA 和电源。然后查阅 binding 文档，确认属性名称和数据类型。reg、interrupts、clocks 等字段常常不是随便填一个数字，必须使用该 SoC 的地址空间和控制器编号。\n\n验证分三层：dtc 或内核构建验证语法；dtbs_check 验证 binding 结构；启动后查看 /proc/device-tree 或 /sys/firmware/devicetree/base，并结合驱动 probe 日志验证实际绑定。设备树“能编译”只说明语法基本正确，不等于硬件一定工作。",
+      "example": "make ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- dtbs\nmake ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- dtbs_check\nfind /sys/firmware/devicetree/base -maxdepth 2 -type f | head",
+      "note": "dtbs_check 需要对应的 binding schema 和工具链支持。遇到警告时应判断是缺少 schema、属性过时，还是确实描述错误，不要简单全部忽略。",
+      "exercise": {
+        "id": "dts-verify-check",
+        "prompt": "设备树文件能够通过 dtc 编译，下一步最合理的验证是什么？",
+        "options": ["直接发布，不再检查", "结合 binding 校验、启动日志和运行时设备树继续验证", "删除所有 status 属性"],
+        "answer": 1,
+        "explanation": "语法正确不代表资源描述正确，需要继续检查 schema、驱动匹配和运行时结果。"
+      }
+    },
+    {
+      "id": "rootfs-layout",
+      "title": "根文件系统的组成与目录布局",
+      "text": "根文件系统是内核挂载成功后看到的第一个用户空间。它至少需要一个可执行的 init 入口，以及 init 运行所需的动态链接器、库、配置和设备节点。常见目录包括 /bin、/sbin、/usr/bin、/etc、/dev、/proc、/sys、/run、/var、/tmp、/lib 和 /home。\n\n内核负责提供系统调用和驱动，根文件系统负责提供命令、脚本、守护进程和配置。/dev 通常由 devtmpfs、mdev 或 udev 管理；/proc 和 /sys 是内核导出的虚拟文件系统；/run 保存运行时状态；/etc 保存系统配置。目录存在并不代表功能完整，程序还需要正确的权限、动态库、配置文件和设备节点。\n\n制作根文件系统时，应先确定目标系统的启动方式、C 运行库、动态链接器位置、默认 shell、日志路径和只读/可写分区策略。不要把宿主机的 /lib 或 /etc 直接复制进去，这会带来架构、ABI、权限和安全问题。",
+      "example": "rootfs/\n├── bin/\n├── sbin/\n├── etc/\n├── dev/\n├── proc/\n├── sys/\n├── run/\n├── tmp/\n├── usr/bin/\n├── lib/\n└── sbin/init",
+      "note": "目录结构可以按发行版或 Buildroot/Yocto 规则变化。这里的重点是理解职责边界，而不是机械创建空目录。",
+      "exercise": {
+        "id": "rootfs-layout-check",
+        "prompt": "根文件系统中最关键的用户空间入口是什么？",
+        "options": ["/sbin/init 或内核 init= 指定的程序", "/home/readme.txt", "/tmp/logo.png"],
+        "answer": 0,
+        "explanation": "内核挂载根文件系统后需要启动 init，才能继续创建用户空间和系统服务。"
+      }
+    },
+    {
+      "id": "busybox-rootfs",
+      "title": "使用 BusyBox 制作最小根文件系统",
+      "text": "BusyBox 把许多常用 Unix 命令合并到一个可执行文件中，通过符号链接提供 sh、mount、cp、ls、dmesg、ifconfig 等多种入口，适合制作体积较小的调试系统。它可以静态链接，也可以依赖目标系统的动态链接器和 C 运行库。静态链接更容易启动，但体积和功能边界需要评估。\n\n制作步骤通常是：准备目标目录；编译或安装 BusyBox；执行 make install 指向目标目录；补充 /etc/inittab、启动脚本、设备节点策略和必要的库；安装内核模块；创建 /proc、/sys、/dev、/run 等挂载点；最后通过 initramfs 或文件系统镜像启动验证。\n\n如果系统能启动但命令执行失败，优先检查文件架构、动态链接器路径、库依赖、符号链接和执行权限。readelf -l 可以查看程序的解释器，ldd 只能在兼容环境下使用，不能把宿主机 ldd 的结果当成目标机事实。",
+      "example": "make defconfig\nmake ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- -j$(nproc)\nmake CONFIG_PREFIX=$ROOTFS install\nmkdir -p $ROOTFS/{dev,proc,sys,run,tmp,etc}\nchmod 1777 $ROOTFS/tmp",
+      "note": "BusyBox 配置会影响命令是否存在。目标系统的 C 库和编译器 ABI 必须一致，CONFIG_PREFIX 只是安装目录，不会自动解决动态库依赖。",
+      "exercise": {
+        "id": "busybox-check",
+        "prompt": "BusyBox 的主要价值是什么？",
+        "options": ["用一个可配置的多调用程序提供许多基础命令", "替代 Linux 内核", "只负责生成设备树"],
+        "answer": 0,
+        "explanation": "BusyBox 通过一个程序和多个 applet 提供常用用户空间命令，适合最小系统。"
+      }
+    },
+    {
+      "id": "init-startup",
+      "title": "init、启动脚本与系统服务",
+      "text": "内核启动用户空间时会执行 init。init 可以是 BusyBox init、systemd、OpenRC 或产品自定义程序，具体由根文件系统和内核参数决定。BusyBox init 常通过 /etc/inittab 和启动脚本完成挂载、网络、日志和应用启动；systemd 则通过 unit 文件描述服务、依赖、重启策略和目标状态。\n\n启动脚本要尽量做到可重复、可观察和可失败。脚本应设置 PATH，挂载必要的虚拟文件系统，创建运行目录，加载模块，启动日志，然后再启动产品服务。每一步都应检查返回值并把错误输出到串口或日志。不要把所有命令堆在一行，也不要在启动失败时无限重启而隐藏真正原因。\n\n要区分一次性初始化和长期服务。一次性动作可以放在 rcS 或 systemd oneshot 单元；长期进程应有明确的前台运行方式、日志和退出策略。需要调试时，可以用 init=/bin/sh 或禁用某个服务进入最小 shell，但使用后必须恢复安全的启动配置。",
+      "example": "# /etc/init.d/S01mount\nmount -t proc proc /proc\nmount -t sysfs sysfs /sys\nmount -t devtmpfs devtmpfs /dev\n\n# /etc/inittab\n::sysinit:/etc/init.d/rcS\nconsole::askfirst:-/bin/sh\n::restart:/sbin/init",
+      "note": "不同 init 实现的配置格式不同。init=/bin/sh 是调试手段，不应作为产品默认值；生产系统应限制 root shell、调试串口和恢复入口。",
+      "exercise": {
+        "id": "init-check",
+        "prompt": "系统启动到内核后没有应用，但可以进入 shell，最先应检查什么？",
+        "options": ["init 配置、启动脚本、应用路径和动态库", "屏幕亮度", "U-Boot 的 logo 图片"],
+        "answer": 0,
+        "explanation": "能够进入 shell 说明根文件系统和基本 init 已经工作，应沿着服务启动链检查。"
+      }
+    },
+    {
+      "id": "filesystem-images",
+      "title": "生成 ext4、cpio 与 SquashFS 镜像",
+      "text": "根文件系统目录不能直接写入所有启动介质，通常需要打包成镜像。initramfs 常使用 cpio newc 格式并由内核解包到内存；ext4 适合需要读写的块设备分区；SquashFS 是压缩的只读文件系统，适合固件中的只读系统分区。\n\n制作镜像前要先确定目录所有权、文件权限、设备节点、符号链接、时间戳和 xattr 是否需要保留。可复现构建还要固定排序、时间、压缩参数和工具版本。镜像大小必须小于分区，分区起始地址和擦除粒度也要符合介质要求。\n\next4 镜像可以使用目录作为输入，cpio 通过 find 输出文件列表，SquashFS 通过 mksquashfs 生成压缩镜像。命令成功不代表镜像可启动，仍需在目标机上检查挂载、init、动态库和应用配置。",
+      "example": "# initramfs\ncd \"$ROOTFS\" && find . -print0 | cpio --null -ov --format=newc > ../rootfs.cpio\n\n# ext4\ntruncate -s 256M rootfs.ext4\nmkfs.ext4 -F -d \"$ROOTFS\" rootfs.ext4\n\n# SquashFS\nmksquashfs \"$ROOTFS\" rootfs.squashfs -noappend -comp xz",
+      "note": "不同版本工具的参数可能不同。生产构建应记录工具版本、镜像大小、压缩算法和校验值，并避免把宿主机临时文件打进镜像。",
+      "exercise": {
+        "id": "image-format-check",
+        "prompt": "哪一种格式通常适合内存中的 initramfs？",
+        "options": ["cpio newc", "只读 SquashFS 分区", "任意 JPEG 文件"],
+        "answer": 0,
+        "explanation": "内核通常将 cpio 格式的 initramfs 解包到内存中，再从其中启动 init。"
+      }
+    },
+    {
+      "id": "flash-filesystems",
+      "title": "NAND、UBI、UBIFS 与可写 Flash 分区",
+      "newStage": true,
+      "text": "NAND Flash 不能简单地当作普通硬盘使用。它存在擦除块、坏块、位翻转、写放大和寿命问题，因此需要 MTD、UBI 和面向 Flash 的文件系统协作。UBI 负责处理擦除块、坏块和磨损均衡，UBIFS 构建在 UBI 之上，适合原始 NAND 的可写文件系统。\n\n常见流程是先制作 rootfs 目录，再用 mkfs.ubifs 生成 UBIFS 镜像，最后用 ubinize 根据 ubi.ini 生成 UBI 容器。参数必须匹配 NAND 的最小 I/O 单元、擦除块大小、LEB 大小和分区容量。参数不匹配时，镜像可能无法挂载，甚至在写入时损坏数据。\n\n不要把 ext4、SquashFS、UBIFS 当成可以互换的压缩格式。ext4 通常面向块设备，SquashFS 主要只读，UBIFS 面向 UBI 管理的原始 Flash。实际选择还要考虑是否需要升级、断电保护、随机写性能和分区布局。",
+      "example": "# 仅示意，参数必须从目标 NAND 几何信息计算\nmkfs.ubifs -r \"$ROOTFS\" -m 2048 -e 126976 -c 2048 -o rootfs.ubifs\n\ncat > ubi.ini <<'EOF'\n[ubifs]\nmode=ubi\nimage=rootfs.ubifs\nvol_id=0\nvol_type=dynamic\nvol_name=rootfs\nvol_flags=autoresize\nEOF\n\nubinize -o rootfs.ubi -m 2048 -p 128KiB -s 2048 ubi.ini",
+      "note": "示例参数不是通用值。必须根据 NAND 数据手册、MTD 信息和分区设计计算，不能直接复制到另一块芯片。",
+      "exercise": {
+        "id": "flash-fs-check",
+        "prompt": "为什么原始 NAND 通常不能直接当作普通块设备使用 ext4？",
+        "options": ["需要处理坏块、擦除块和磨损均衡等 Flash 特性", "因为 NAND 只能保存文本", "因为 Linux 不支持目录"],
+        "answer": 0,
+        "explanation": "MTD/UBI/UBIFS 组合专门处理原始 Flash 的介质特性，不能简单套用块设备文件系统。"
+      }
+    },
+    {
+      "id": "bootargs-root",
+      "title": "bootargs、控制台与根文件系统挂载",
+      "text": "Linux 启动参数把启动链的信息交给内核。console 指定串口设备和波特率；earlycon 让早期内核输出更早出现；root 指定根设备；rootfstype 指定文件系统类型；rootwait 让内核等待尚未准备好的存储设备；rw 或 ro 指定初始挂载模式；loglevel 控制日志详细程度；init 可以覆盖默认 init 程序。\n\n根设备名称会随启动方式变化，例如 mmcblk、mtdblock、ubi、NFS 或 PARTUUID。固定写死 /dev/mmcblk0p2 可能在设备顺序变化时失效，使用 PARTUUID、分区标签或 UBI 卷名通常更稳妥。设备树和驱动必须让对应控制器在根文件系统挂载前完成探测。\n\n遇到 VFS: Unable to mount root fs 时，应从日志中确认控制器、分区、文件系统驱动、根设备名称和镜像内容。先用 initramfs 或 NFS 验证内核，再切回最终介质，可以快速缩小范围。",
+      "example": "console=ttyS0,115200 earlycon\nroot=/dev/mmcblk0p2 rootfstype=ext4 rootwait rw\nloglevel=7 init=/sbin/init",
+      "note": "串口名称可能是 ttyS0、ttyAMA0、ttySTM0 或其他设备；必须以 SoC、设备树和驱动日志为准。",
+      "exercise": {
+        "id": "bootargs-check",
+        "prompt": "rootwait 的主要作用是什么？",
+        "options": ["等待根设备驱动和存储设备准备好后再挂载", "等待用户输入密码", "让 U-Boot 自动编译内核"],
+        "answer": 0,
+        "explanation": "可插拔或初始化较慢的存储设备可能晚于内核启动，rootwait 避免过早尝试挂载。"
+      }
+    },
+    {
+      "id": "buildroot",
+      "title": "使用 Buildroot 生成系统",
+      "text": "Buildroot 用一个配置和构建系统生成交叉工具链、Linux 内核、Bootloader、根文件系统和应用。它适合希望快速得到可重复嵌入式 Linux 镜像的项目。常见流程是选择目标架构和板级配置，配置工具链、系统选项、BusyBox、软件包、文件系统格式和自定义 overlay，然后执行 make。\n\nBuildroot 的 output 目录保存构建结果、工具链、目标目录、主机工具和镜像。target 目录是正在组装的根文件系统，images 目录是可烧录或交给 U-Boot 使用的最终文件。overlay 适合放置产品配置和启动脚本，rootfs post-build 脚本适合做构建末尾的自动修改。\n\n要让构建可维护，应保存 defconfig、外部树、overlay、脚本和补丁，不要只保存 output 目录。每次升级 Buildroot 都要复查工具链、内核、BusyBox、包版本和许可证清单。",
+      "example": "make menuconfig\nmake linux-menuconfig\nmake busybox-menuconfig\nmake savedefconfig\nmake -j$(nproc)\nls output/images/\nmake legal-info",
+      "note": "不同版本 Buildroot 的菜单和默认包会变化。生成的 output 目录很大且包含中间产物，通常不应直接作为课程或 Git 交付物。",
+      "exercise": {
+        "id": "buildroot-check",
+        "prompt": "Buildroot 的 output/images 目录通常保存什么？",
+        "options": ["最终内核、设备树、根文件系统和其他镜像", "只有编辑器主题", "只有宿主机的临时日志"],
+        "answer": 0,
+        "explanation": "output/images 是构建后交付给启动链或烧录流程使用的主要产物目录。"
+      }
+    },
+    {
+      "id": "yocto",
+      "title": "Yocto、BitBake 与发行版式构建",
+      "text": "Yocto Project 不是一个单独的 Linux 发行版，而是一套通过 BitBake、元数据、层和配方构建定制 Linux 发行版的方法。它适合需要长期维护、多机器、多产品变体、许可证清单和可追溯构建的项目。\n\nYocto 的核心概念包括 MACHINE、DISTRO、层、配方、类、配置和镜像配方。bblayers.conf 决定搜索哪些层，local.conf 保存本地机器和发行版选择，IMAGE_INSTALL 选择镜像中的软件包，bitbake 负责解析任务依赖并执行获取、配置、编译、安装和打包。\n\n学习 Yocto 时先理解“元数据如何生成文件系统”，再学习自定义层、配方、bbappend、systemd 服务、内核配置片段和设备树补丁。不要把下载目录和 sstate-cache 当成最终产品，它们是构建缓存。构建问题要记录 BitBake 任务、日志路径、变量展开结果和配方版本。",
+      "example": "source oe-init-build-env build\nbitbake-layers show-layers\nbitbake-layers create-layer meta-product\nbitbake core-image-minimal\nbitbake -c menuconfig virtual/kernel\nbitbake -c devshell busybox",
+      "note": "Yocto 构建依赖较多、耗时较长，课程先讲概念和可复现流程，不要求在浏览器内运行完整 Yocto 构建。",
+      "exercise": {
+        "id": "yocto-check",
+        "prompt": "Yocto 中的 layer 主要解决什么问题？",
+        "options": ["组织可复用的配方、配置和补丁，并组合成不同产品", "代替 CPU 的缓存", "只用于保存串口日志"],
+        "answer": 0,
+        "explanation": "层把板级、发行版、产品和第三方软件的元数据分开组织，便于复用和维护。"
+      }
+    },
+    {
+      "id": "image-layout",
+      "title": "分区布局、打包与升级设计",
+      "text": "系统镜像不是孤立文件，而是存储布局的一部分。常见布局包含 Bootloader、环境区、内核、设备树、只读系统分区、可写数据分区和恢复分区。布局要考虑擦除块、对齐、容量增长、坏块、升级失败回滚和日志空间。\n\n开发阶段可以先使用固定分区验证启动，产品阶段要进一步设计 A/B 升级、版本标记、校验、回滚和数据迁移。不要把用户数据和系统文件混在同一个容易被升级覆盖的分区中。只读 SquashFS 加可写 overlay 是一种常见思路，但必须明确 overlay 的持久化位置和损坏恢复策略。\n\n打包脚本应生成清单、大小、校验值和版本信息。最终镜像要检查是否超出分区、文件系统是否能挂载、启动配置是否引用正确版本。升级系统还要验证断电、空间不足、镜像损坏和版本回退。",
+      "example": "bootloader  |  4 MiB\nu-boot-env  |  1 MiB\nkernel      |  16 MiB\ndtb         |  1 MiB\nrootfs_A    |  128 MiB\nrootfs_B    |  128 MiB\ndata        |  remaining",
+      "note": "分区大小和偏移只是示例。真实布局必须结合介质容量、擦除粒度、Boot ROM 要求和升级策略设计。",
+      "exercise": {
+        "id": "layout-check",
+        "prompt": "为什么产品系统通常要把用户数据分区和系统镜像分开？",
+        "options": ["升级系统时避免覆盖用户数据，并便于回滚", "让 CPU 不再需要内存", "使设备树自动生成"],
+        "answer": 0,
+        "explanation": "分离系统和数据可以降低升级丢数据风险，也便于设计恢复和回滚。"
+      }
+    },
+    {
+      "id": "flash-and-boot",
+      "title": "烧录、启动验证与串口日志",
+      "newStage": true,
+      "text": "把镜像写入设备前，必须确认介质、分区表、偏移、擦除方式和恢复手段。开发板可能使用 SD 卡、eMMC、SPI-NOR、NAND、USB 下载或网络启动。不同介质的写入工具和风险不同，错误偏移可能覆盖 Bootloader 或环境区。\n\n首次验证应连接稳定的串口，固定波特率，保存完整日志。建议按阶段记录：Boot ROM/SPL、U-Boot、内核解压、设备树、驱动 probe、根文件系统挂载、init、服务和应用。每一阶段都记录版本、校验值和启动参数。\n\n开发时可以优先使用网络启动、NFS root 或 initramfs 减少反复烧录。确认内核和驱动稳定后，再切换到最终的 eMMC/NAND 镜像。所有烧录脚本都应要求明确设备路径并在写入前打印目标，避免误写主机磁盘。",
+      "example": "串口日志检查清单：\n1. 是否看到 U-Boot 版本和环境加载结果\n2. 是否看到内核解压和 earlycon 输出\n3. 是否看到存储控制器和分区\n4. 是否看到 VFS 挂载 root\n5. 是否看到 init 和服务日志\n6. 是否能执行 uname、mount、dmesg",
+      "note": "课程只讲通用验证方法，不提供会自动识别并写入任意磁盘的脚本。真实烧录工具必须由用户确认目标设备，并保留恢复方式。",
+      "exercise": {
+        "id": "boot-verify-check",
+        "prompt": "第一次验证新镜像时，为什么要保存从上电开始的完整串口日志？",
+        "options": ["可以确定最后一个成功阶段并缩小故障范围", "可以自动修复所有设备树错误", "可以替代所有测试"],
+        "answer": 0,
+        "explanation": "完整日志提供启动链的时间顺序和阶段边界，是定位移植问题的基础证据。"
+      }
+    },
+    {
+      "id": "troubleshooting",
+      "title": "系统移植常见故障排查方法",
+      "text": "排查移植问题时，先分类再修改。没有串口输出，检查供电、启动介质、Boot ROM、SPL、DDR、串口引脚和波特率；能进 U-Boot 但不能启动内核，检查镜像格式、加载地址、设备树地址和 bootargs；内核启动后卡住，检查早期控制台、中断、时钟、内存和驱动 probe；能启动内核但挂载失败，检查 root 参数、分区、文件系统驱动和镜像内容；能进 shell 但服务失败，检查 init、动态链接器、库、权限、设备节点和配置。\n\n每次只改一个变量，并保存前后日志。优先使用最小系统和最小设备树，再逐步恢复外设。对照已知可工作的版本，使用 diff 比较配置、设备树、启动参数和镜像清单。出现随机问题时，考虑电源、时钟、DDR、竞态、内存越界和热插拔，而不是只重试烧录。\n\n建立故障报告模板：硬件版本、软件提交、工具链、镜像校验、启动参数、完整日志、复现步骤、预期与实际结果、最近改动和回退结果。没有这些信息时，很多“偶发不能启动”无法有效讨论。",
+      "example": "故障分类：\n无输出 -> 启动链/串口/供电\nU-Boot 正常、内核无输出 -> 镜像/地址/入口/earlycon\n内核启动、挂载失败 -> root 参数/分区/文件系统\n进入 shell、应用失败 -> init/库/权限/配置\n随机崩溃 -> DDR/时序/竞态/越界/电源",
+      "note": "排查的目标不是快速试出一个能启动的组合，而是建立可解释、可复现、可回退的证据链。",
+      "exercise": {
+        "id": "troubleshoot-check",
+        "prompt": "遇到移植故障时，哪种做法最可靠？",
+        "options": ["同时修改启动参数、设备树和内核配置", "保留日志，每次只改变一个变量并验证", "直接删除所有日志"],
+        "answer": 1,
+        "explanation": "一次只改一个变量，才能知道哪个变化导致结果改变，便于回退和复现。"
+      }
+    },
+    {
+      "id": "reproducible-port",
+      "title": "可复现的系统移植流程",
+      "text": "成熟的移植工作不依赖某个人电脑上的临时目录。应把源码版本、补丁、配置、设备树、工具链、构建命令、镜像布局和校验值记录下来。构建输出应能从干净目录重新生成，不能偷偷读取开发者家目录中的配置或库。\n\n建议把项目拆成 bootloader、kernel、device-tree、rootfs、application、scripts 和 docs 等目录。使用 Git 管理源代码和配置，使用脚本固定环境变量和工具版本，使用 manifest 或 lock 文件记录外部依赖。大文件、下载缓存和中间产物放在明确的构建目录，不要混入源码提交。\n\n每个版本发布前至少验证：冷启动、热重启、断电恢复、串口日志、网络或串口功能、根文件系统读写、应用自动启动、升级失败回滚和镜像校验。对每次故障修复添加一个可复现的回归检查，避免下次更新再次出现。",
+      "example": "porting-project/\n├── bootloader/\n├── kernel/\n├── device-tree/\n├── rootfs-overlay/\n├── packages/\n├── scripts/\n├── configs/\n├── docs/\n└── README.md",
+      "note": "目录只是建议，不要求所有项目使用相同名称。重要的是边界清晰、构建输入可追踪、输出可验证。",
+      "exercise": {
+        "id": "reproducible-check",
+        "prompt": "可复现构建最重要的基础是什么？",
+        "options": ["记录并固定源码、配置、工具链和构建步骤", "只保留最后生成的镜像", "依赖开发者记忆手动执行命令"],
+        "answer": 0,
+        "explanation": "只有明确保存构建输入和步骤，才能在另一台电脑或未来版本重新得到可解释的结果。"
+      }
+    },
+    {
+      "id": "references",
+      "title": "参考资料与版本核对",
+      "text": "本课程正文应和目标平台的官方文档一起使用。建议优先查阅以下资料，并在项目 README 中记录采用的版本：\n\n1. U-Boot 官方文档：启动流程、环境变量、bootflow、extlinux 和板级移植。\n2. Linux 内核官方文档：DeviceTree usage model、设备树 binding、内核配置、启动参数、MTD、UBI、UBIFS、SquashFS 和驱动模型。\n3. Buildroot 官方手册：工具链、系统配置、BusyBox、rootfs overlay、post-build 脚本、镜像生成和 legal-info。\n4. Yocto Project 官方文档：BitBake、层、配方、MACHINE、镜像配方、内核配置片段和可复现构建。\n5. BusyBox 官方文档：配置、编译、安装和 applet 行为。\n6. GNU Binutils、GCC、GNU Make 和 CMake 文档：交叉编译、链接、构建和诊断。\n7. 目标芯片和存储器厂商资料：Boot ROM、DDR、启动介质、NAND 几何参数、时钟、电源和外设寄存器。\n\n资料会随软件版本变化。遇到命令、配置项或设备树属性不一致时，应以当前项目锁定版本和目标平台官方文档为准，不能把另一块板卡的配置直接复制过来。",
+      "example": "项目资料记录：\n- kernel: 6.x.y\n- u-boot: 202x.xx\n- buildroot: 202x.xx\n- yocto: 版本代号\n- toolchain: 目标三元组与版本\n- dt-schema: 校验版本\n- source review date: YYYY-MM-DD",
+      "note": "参考资料不是装饰性链接。每个关键参数都应能追溯到芯片手册、内核 binding、构建系统手册或项目决定。"
+    },
+    {
+      "id": "capstone",
+      "title": "综合实验：从源码到可启动系统",
+      "text": "综合实验不要求连接真实开发板，先用目录和脚本模拟一个完整交付流程。你需要准备一个最小 rootfs，加入 BusyBox、init 脚本、配置文件和一个示例应用；为应用构建交叉编译产物；编写一个设备树片段，说明串口或 LED 资源；生成 cpio、ext4 或 SquashFS 镜像；写出 U-Boot bootargs；最后根据一组模拟串口日志判断系统卡在哪个阶段。\n\n实验报告要包含：系统分层图、工具链信息、内核配置要点、设备树节点说明、rootfs 目录清单、镜像生成命令、启动参数、校验值、预期日志、故障排查记录和已知限制。重点不是复制命令，而是说明每个文件和参数为什么存在。\n\n完成后应能回答：内核如何找到 init？设备树如何匹配驱动？为什么同一个 rootfs 不能随意换架构？ext4、SquashFS 和 UBIFS 如何选择？如何从日志判断问题在 Bootloader、内核还是用户空间？",
+      "example": "交付清单：\n- toolchain.txt\n- kernel.config\n- board.dts\n- rootfs-manifest.txt\n- build-rootfs.sh\n- rootfs.ext4 或 rootfs.squashfs\n- bootargs.txt\n- boot-log.txt\n- troubleshooting.md",
+      "note": "真实项目中还要加入许可证、漏洞、升级和安全启动审查。本实验先把系统移植的基本链路走通，再逐步增加产品约束。",
+      "exercise": {
+        "id": "capstone-check",
+        "prompt": "综合移植实验的主要目标是什么？",
+        "options": ["记住一个固定板卡的命令", "理解并能解释源码、工具链、启动链、内核、设备树和根文件系统的关系", "只生成一个无法验证的镜像"],
+        "answer": 1,
+        "explanation": "系统移植能力来自对各层关系和证据链的理解，而不是背诵某一套命令。"
+      }
+    }
+  ]
+}

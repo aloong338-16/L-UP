@@ -1,0 +1,149 @@
+{
+  "course": "embedded-cpp",
+  "version": "embedded-cpp-1",
+  "title": "C++ 基础与现代 C++",
+  "symbol": "C",
+  "category": "编程基础",
+  "lessons": [
+    {
+      "id": "cpp-structure",
+      "title": "C++ 程序结构与类型",
+      "text": "C++ 保留了许多 C 的基础语法，同时加入了更强的类型、对象和泛型能力。程序由源文件、函数、对象和表达式组成。编译器会根据类型检查运算是否合法，头文件声明接口，源文件保存实现。学习 C++ 时不要把“能编译”当成设计正确，先明确对象的所有权、生命周期和接口。",
+      "example": "#include <iostream>\n\nint main() {\n    int value = 42;\n    std::cout << value << '\\n';\n}",
+      "note": "C++ 标准库通常使用 std 命名空间，课程中先使用显式 std:: 前缀，避免全局 using 污染。",
+      "exercise": {
+        "id": "cpp-type",
+        "prompt": "C++ 类型系统的主要价值是什么？",
+        "options": ["在编译期表达和检查对象含义", "自动替代所有测试", "让所有数据都变成字符串"],
+        "answer": 0,
+        "explanation": "类型能帮助编译器和读者理解对象，尽早发现不匹配的操作。"
+      }
+    },
+    {
+      "id": "functions-references",
+      "title": "函数、引用与 const",
+      "text": "引用是已有对象的另一个名字，通常不能为空，适合表达必须存在的参数。指针可以为空，适合表达可选对象或需要重新指向的关系。const 成员函数承诺不修改对象的可观察状态，const 引用可以避免复制并保护输入。接口设计时应根据语义选择值、引用、指针或智能指针，而不是看到性能问题就全部传指针。",
+      "example": "void print_name(const std::string& name);\nvoid update_value(int& value) { ++value; }\nvoid inspect(const int* value);",
+      "note": "引用本身不能表示“没有对象”；需要可选值时可以使用指针或 std::optional。",
+      "exercise": {
+        "id": "reference",
+        "prompt": "引用最适合表达什么？",
+        "options": ["必须存在的别名", "一定为空的对象", "动态库文件"],
+        "answer": 0,
+        "explanation": "引用通常绑定到一个已存在对象，适合表达非空别名关系。"
+      }
+    },
+    {
+      "id": "classes",
+      "title": "类、封装与构造析构",
+      "text": "类把数据和操作数据的函数组合在一起，并可以用 private、protected、public 控制接口。构造函数建立不变量，析构函数释放资源。好的类让对象始终处于可用状态，而不是暴露一堆字段让调用者随意修改。嵌入式代码中，类也可以只封装寄存器接口或固定容量缓冲区，不意味着必须使用动态内存。",
+      "example": "class Counter {\npublic:\n    explicit Counter(int start) : value_(start) {}\n    void increment() { ++value_; }\n    int value() const { return value_; }\nprivate:\n    int value_;\n};",
+      "note": "构造函数初始化列表比在函数体中先默认构造再赋值更清晰，也适用于 const 和引用成员。",
+      "exercise": {
+        "id": "constructor",
+        "prompt": "构造函数最重要的职责是什么？",
+        "options": ["建立对象的有效初始状态", "自动联网", "替代所有成员函数"],
+        "answer": 0,
+        "explanation": "构造完成后对象应满足类的不变量，调用者才能安全使用。"
+      }
+    },
+    {
+      "id": "raii",
+      "title": "RAII、拷贝与移动",
+      "text": "RAII 把资源的获取和释放绑定到对象生命周期，离开作用域时析构函数自动清理。资源可以是内存、文件、锁或设备句柄。若类拥有资源，要明确拷贝是深拷贝、禁止拷贝还是转移所有权；移动语义可以把资源从临时对象转移到新对象。默认生成的拷贝操作不一定符合资源语义。",
+      "example": "std::lock_guard<std::mutex> guard(lock);\n/* 离开作用域时自动解锁 */",
+      "note": "RAII 不是异常专属；即使嵌入式项目禁用异常，作用域退出仍然可以保证资源释放。",
+      "exercise": {
+        "id": "raii-purpose",
+        "prompt": "RAII 的核心思想是什么？",
+        "options": ["用对象生命周期管理资源", "让资源永不释放", "把错误隐藏起来"],
+        "answer": 0,
+        "explanation": "资源和对象绑定后，正常作用域退出也能执行清理。"
+      }
+    },
+    {
+      "id": "smart-pointers",
+      "title": "智能指针与所有权",
+      "text": "unique_ptr 表达唯一所有权，shared_ptr 表达共享所有权并带引用计数，weak_ptr 用于观察 shared_ptr 管理的对象而不延长生命周期。嵌入式代码通常优先使用值对象、静态对象或 unique_ptr，谨慎引入 shared_ptr，因为引用计数会增加内存和并发成本。智能指针不能修复循环引用、错误的所有权设计或硬件资源的特殊释放规则。",
+      "example": "auto buffer = std::make_unique<std::array<std::uint8_t, 64>>();\n/* buffer 离开作用域自动释放 */",
+      "note": "不要从同一个裸指针构造多个独立的 unique_ptr，否则会重复释放。",
+      "exercise": {
+        "id": "unique-owner",
+        "prompt": "unique_ptr 表达什么关系？",
+        "options": ["唯一所有权", "无限共享所有权", "只读字符串"],
+        "answer": 0,
+        "explanation": "unique_ptr 表示同一资源在同一时间只有一个拥有者。"
+      }
+    },
+    {
+      "id": "inheritance",
+      "title": "继承、多态与接口",
+      "text": "继承适合表达稳定的“是一种”关系，但不是所有复用都应使用继承。运行时多态通常依赖虚函数表和间接调用，嵌入式系统要评估代码大小、内存布局和实时性。接口类可以只声明纯虚函数，让不同硬件实现统一行为；组合往往比深层继承更容易维护。基类析构函数若用于多态删除，通常应为 virtual。",
+      "example": "struct Uart {\n    virtual ~Uart() = default;\n    virtual int write(const uint8_t*, size_t) = 0;\n};",
+      "note": "课程中会同时展示继承和组合，重点是选择合适的依赖关系，而不是追求面向对象术语数量。",
+      "exercise": {
+        "id": "composition",
+        "prompt": "为什么嵌入式项目经常偏好组合？",
+        "options": ["依赖关系更明确、布局更可控", "组合自动生成网络", "继承不能编译"],
+        "answer": 0,
+        "explanation": "组合把对象作为成员使用，通常比深层继承更容易控制资源和生命周期。"
+      }
+    },
+    {
+      "id": "templates-stl",
+      "title": "模板、STL 与泛型算法",
+      "text": "模板让代码对类型参数化，编译器在使用时生成具体实例。STL 提供容器、迭代器、算法和函数对象，能减少重复循环。嵌入式场景要关注容器是否动态分配、异常和代码膨胀，可以优先使用 std::array、固定容量容器或明确的分配器。算法的前提条件和复杂度仍然要读懂，不能只看函数名字。",
+      "example": "std::array<int, 4> values{1, 2, 3, 4};\nauto total = std::accumulate(values.begin(), values.end(), 0);",
+      "note": "模板错误信息很长时，从第一处位于自己代码中的错误开始读，并缩小类型和调用。",
+      "exercise": {
+        "id": "array-vs-vector",
+        "prompt": "固定大小数组更适合哪种容器？",
+        "options": ["std::array", "必须使用 shared_ptr", "只能使用字符串"],
+        "answer": 0,
+        "explanation": "std::array 在编译期固定大小，适合需要可预测容量的场景。"
+      }
+    },
+    {
+      "id": "modern-features",
+      "title": "现代 C++：auto、lambda 与 optional",
+      "text": "现代 C++ 特性可以减少样板代码，但必须保持可读性。auto 让类型从初始化表达式推导，范围 for 简化遍历，结构化绑定便于拆分返回值，lambda 适合局部行为，optional 表达“可能没有值”，variant 表达有限的多种类型。不要因为语法新就把复杂生命周期隐藏起来，嵌入式代码要明确对象大小和分配方式。",
+      "example": "std::optional<int> find_id(std::string_view name);\nfor (const auto& item : items) {\n    process(item);\n}",
+      "note": "auto 不是动态类型；类型仍在编译期确定。对于接口返回值，要让读者容易推断类型。",
+      "exercise": {
+        "id": "optional",
+        "prompt": "optional 最适合表达什么？",
+        "options": ["可能有值也可能没有值", "任意数量的线程", "强制动态分配"],
+        "answer": 0,
+        "explanation": "optional 把“缺少结果”作为类型的一部分表达。"
+      }
+    },
+    {
+      "id": "errors-concurrency",
+      "title": "错误处理与并发基础",
+      "text": "C++ 可以使用异常、错误码、optional、expected 风格结果和状态对象表达失败。嵌入式项目常禁用异常或限制 RTTI，因此要在接口层统一错误策略，不要混合出无法理解的返回值。主机并发示例会介绍 thread、mutex、condition_variable 和 atomic，但真实 MCU 还要结合 RTOS、ISR 和内存模型。锁的生命周期和超时同样需要通过 RAII 管理。",
+      "example": "struct Result {\n    Error error;\n    std::optional<Value> value;\n};",
+      "note": "错误处理应让调用者能区分可重试、不可重试和需要复位的失败。",
+      "exercise": {
+        "id": "error-contract",
+        "prompt": "错误接口最重要的属性是什么？",
+        "options": ["调用者能区分不同失败和处理方式", "所有错误都返回 0", "把错误写进注释就够了"],
+        "answer": 0,
+        "explanation": "错误契约决定上层是重试、降级、报告还是复位。"
+      }
+    },
+    {
+      "id": "cpp-project",
+      "title": "综合项目：C++ 协议解析库",
+      "text": "实现一个固定容量的 C++ 协议解析库：使用 class 管理状态，std::array 保存缓冲区，optional 返回完整消息，RAII 管理测试资源，并通过 CMake 构建。项目需要覆盖分片输入、非法长度、CRC 错误和重复帧。最后写一份说明，指出哪些特性适合嵌入式，哪些特性需要根据工具链和资源限制谨慎使用。",
+      "example": "class Parser {\npublic:\n    std::optional<Message> feed(std::uint8_t byte);\nprivate:\n    std::array<std::uint8_t, 64> buffer_{};\n};",
+      "note": "综合项目不要求使用所有 C++ 特性，重点是让类型、所有权、边界和测试互相支持。",
+      "exercise": {
+        "id": "cpp-project",
+        "prompt": "嵌入式 C++ 综合项目最应该优先保证什么？",
+        "options": ["资源边界、生命周期和可测试性", "使用最多语法特性", "隐藏所有错误"],
+        "answer": 0,
+        "explanation": "嵌入式项目首先要可预测、可验证，再考虑语言表达力。"
+      }
+    }
+  ]
+}

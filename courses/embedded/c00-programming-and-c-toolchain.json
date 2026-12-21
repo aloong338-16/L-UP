@@ -1,0 +1,128 @@
+{
+  "course": "embedded-c00",
+  "version": "embedded-c00-1",
+  "title": "C-00 编程与 C 开发环境入门",
+  "symbol": "0",
+  "category": "嵌入式基础",
+  "lessons": [
+    {
+      "id": "program-model",
+      "title": "程序、源码与计算机",
+      "text": "程序是一组按顺序执行的指令。源代码是人编写的文本，编译器把源代码翻译成目标文件，链接器再把目标文件和库组合成可执行文件。学习嵌入式时，先建立这条主线：你写的是源码，工具链生成的是机器可以运行的程序。源码本身不会因为写在编辑器里就自动运行。",
+      "example": "源文件 main.c\n    ↓ 编译\n目标文件 main.o\n    ↓ 链接\n可执行文件 app",
+      "note": "如果编译阶段失败，通常是语法或类型问题；如果链接阶段失败，常见原因是函数实现缺失或库没有加入；如果程序启动后异常，才进入运行时排查。",
+      "exercise": {
+        "id": "program-stage",
+        "prompt": "把多个目标文件组合成最终可执行文件的工具通常是什么？",
+        "options": ["编辑器", "链接器", "终端", "调试器"],
+        "answer": 1,
+        "explanation": "编译器负责把源代码变成目标文件，链接器负责组合目标文件、库和地址信息，生成最终可执行文件。"
+      }
+    },
+    {
+      "id": "files-and-paths",
+      "title": "文件、目录与路径",
+      "text": "项目通常由目录和文件组成。路径用于描述文件在目录树中的位置。相对路径从当前目录出发，绝对路径从文件系统根或盘符出发。嵌入式工程中，头文件、源文件、构建文件和输出文件分开放置，可以减少误操作，也方便脚本和持续集成使用。",
+      "example": "embedded-demo/\n├─ src/main.c\n├─ include/config.h\n├─ build/\n└─ README.md",
+      "note": "在终端执行命令前，先确认当前目录。很多“找不到文件”的问题并不是文件不存在，而是命令在错误的目录执行。",
+      "exercise": {
+        "id": "relative-path",
+        "prompt": "当前目录是项目根目录，源文件位于 src/main.c。下面哪一个是它的相对路径？",
+        "options": ["/src/main.c", "src/main.c", "C:\\src\\main.c", "./build/main"],
+        "answer": 1,
+        "explanation": "从项目根目录出发，进入 src 目录再找到 main.c，因此相对路径是 src/main.c。"
+      }
+    },
+    {
+      "id": "first-program",
+      "title": "第一个 C 程序",
+      "text": "C 程序从 main 函数开始执行。return 0 表示程序正常结束。#include 指令会在编译前把头文件内容接入当前源文件。puts 可以输出一行文本，适合用来确认程序确实运行到了某个位置。",
+      "example": "#include <stdio.h>\n\nint main(void) {\n    puts(\"hello, embedded\");\n    return 0;\n}",
+      "note": "main 写成 int main(void) 能明确表达“没有参数”。大括号包围函数体，分号表示一条语句结束。"
+    },
+    {
+      "id": "compile-run",
+      "title": "编译、运行与退出码",
+      "text": "编译器会检查源代码并生成程序。以 GCC 为例，可以使用 gcc -std=c17 -Wall -Wextra -o app main.c 生成名为 app 的程序。运行程序后，操作系统会提供退出码；0 通常表示成功，非 0 值通常表示某类失败。嵌入式启动代码也会保留类似的错误状态，只是表现形式可能是日志、LED 状态或故障寄存器。",
+      "example": "gcc -std=c17 -Wall -Wextra -o app main.c\n./app\n$LASTEXITCODE",
+      "note": "命令中的 -Wall 和 -Wextra 会打开一组重要警告。警告不一定阻止生成程序，但在学习阶段应认真处理，不要把警告全部忽略。",
+      "exercise": {
+        "id": "exit-code",
+        "prompt": "一个命令行程序返回退出码 0，通常表示什么？",
+        "options": ["编译器崩溃", "程序正常结束", "程序没有执行", "一定发生了内存泄漏"],
+        "answer": 1,
+        "explanation": "按照常见命令行约定，退出码 0 表示成功；非 0 值表示失败或特殊状态。"
+      }
+    },
+    {
+      "id": "read-errors",
+      "title": "阅读编译器错误",
+      "text": "编译错误通常包含文件名、行号、列号和诊断信息。排错时先跳到最早出现的错误，修复它后重新编译。后面的错误有时只是前面语法错误造成的连锁反应。看到 expected ';' 时，检查上一条语句是否缺少分号；看到 undeclared identifier 时，检查拼写、声明位置和头文件。",
+      "example": "main.c:5:12: error: use of undeclared identifier 'count'\n    printf(\"%d\", count);\n               ^",
+      "note": "不要只看错误最后一行。文件、行号和箭头位置告诉你编译器在哪里无法继续理解代码，错误原因可能在前一行。",
+      "exercise": {
+        "id": "first-error",
+        "prompt": "一次编译显示 8 个错误，排查时通常先处理哪个？",
+        "options": ["最后一个错误", "最早出现的错误", "随机挑一个", "只处理警告"],
+        "answer": 1,
+        "explanation": "最早的语法或声明错误可能导致后续连锁错误，先修复它能减少噪声。"
+      }
+    },
+    {
+      "id": "debug-mindset",
+      "title": "调试的基本思路",
+      "text": "调试不是盲目修改代码，而是建立证据链。先写清楚期望行为和实际行为，再构造最小可复现步骤。通过日志、断点、输入输出和变量值缩小范围，每次只改变一个因素。修复后要重新运行原来的复现步骤，确认问题消失，并补充测试防止回归。",
+      "example": "问题：输入 0 时结果错误。\n1. 固定输入：0\n2. 记录实际输出\n3. 在计算前后打印中间值\n4. 找到错误表达式\n5. 修复并重复同一输入",
+      "note": "“我觉得应该是这里”只是猜测。更可靠的问法是“哪一条证据证明程序在这里偏离了预期？”",
+      "exercise": {
+        "id": "debug-order",
+        "prompt": "下面哪一步最适合放在调试流程的最前面？",
+        "options": ["随机重写一段代码", "先定义可复现的输入和期望结果", "直接关闭所有警告", "先优化性能"],
+        "answer": 1,
+        "explanation": "没有稳定的复现步骤，就很难判断修改是否真的解决问题。"
+      }
+    },
+    {
+      "id": "project-layout",
+      "title": "第一个小项目目录",
+      "text": "一个可维护的小项目应把源代码、头文件、构建产物和文档分开。src 放实现，include 放对外头文件，tests 放测试，build 放自动生成的中间文件。即使只有一个 main.c，也可以从一开始保持清晰结构。嵌入式项目未来还会增加 board、drivers、config 和 linker 等目录。",
+      "example": "demo/\n├─ src/main.c\n├─ include/demo.h\n├─ tests/\n├─ build/\n└─ README.md",
+      "note": "build 目录可以随时删除并重新生成。不要把手工修改的源代码放进 build，否则清理构建时会丢失。",
+      "exercise": {
+        "id": "source-place",
+        "prompt": "通常把可维护的 C 源文件放在哪个目录？",
+        "options": ["src", "build", "tmp", "bin-cache"],
+        "answer": 0,
+        "explanation": "src 是 source 的常见缩写，用于存放源文件；build 用于生成物和中间文件。"
+      }
+    },
+    {
+      "id": "mini-project",
+      "title": "小项目：命令行单位换算",
+      "text": "综合使用变量、输入、输出和函数，编写一个把摄氏温度转换为华氏温度的小程序。公式是 F = C × 9 / 5 + 32。先处理一个固定值，再扩展为从标准输入读入数值。排查时要注意整数除法和输入失败。",
+      "example": "#include <stdio.h>\n\nint main(void) {\n    double celsius = 25.0;\n    double fahrenheit = celsius * 9.0 / 5.0 + 32.0;\n    printf(\"%.1f C = %.1f F\\n\", celsius, fahrenheit);\n    return 0;\n}",
+      "note": "这里使用 double 和带小数点的常量，避免把计算意外变成整数除法。完成后可以增加长度、重量或电阻单位换算。",
+      "exercise": {
+        "id": "unit-result",
+        "prompt": "摄氏 0 度转换为华氏温度是多少？",
+        "options": ["0", "32", "100", "212"],
+        "answer": 1,
+        "explanation": "将 C=0 代入 F=C×9/5+32，结果为 32。"
+      }
+    },
+    {
+      "id": "reference-and-next",
+      "title": "资料来源与下一步",
+      "text": "本课程使用 C17 兼容写法作为学习基线，后续课程会逐步进入指针、内存、模块化和嵌入式 C。建议保留每次编译命令、错误信息和修复原因。参考资料包括 ISO C 标准、GCC 的 C 语言选项说明、cppreference 的 C 语言参考，以及 GDB 官方手册。资料用于核对语言规则，实际学习仍应以课程示例和练习为主。",
+      "example": "学习记录模板：\n问题：\n输入：\n期望：\n实际：\n证据：\n修复：\n回归测试：",
+      "note": "参考资料会随着标准和工具链版本更新。课程正文优先保证可运行、可验证和适合初学者，不把某个厂商 IDE 当成必需条件。",
+      "exercise": {
+        "id": "next-course",
+        "prompt": "完成本课程后，最适合继续学习哪一项？",
+        "options": ["直接研究内核调度器源码", "C 语言基础语法", "先学习指针和内存基础", "先购买开发板"],
+        "answer": 2,
+        "explanation": "下一门 C-01 会系统讲解语法，随后 C-02 会进入指针和内存；硬件不是继续学习的前置条件。"
+      }
+    }
+  ]
+}

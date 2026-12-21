@@ -1,9 +1,10 @@
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { modulesDir, profile, readCompilerAsset, verifyProfile, wasiPackage } from './c-wasm-bundle.mjs';
+import { stripVTControlCharacters } from 'node:util';
+import { modulesDir, profile, readCompilerAsset, readPythonAsset, verifyProfile, wasiPackage } from './c-wasm-bundle.mjs';
 
 // This worker is deliberately disconnected from createApp and the learning library.
-const [, , root, pageArgument] = process.argv;
+const [, , root, pageArgument, pythonPath] = process.argv;
 const moduleFile = name => pathToFileURL(join(root, modulesDir, name));
 const origin = new URL('https://l-up-compiler.invalid/');
 const { outputBytes, programBytes, protocolBytes } = profile.limits;
@@ -11,13 +12,22 @@ const memoryBytes = profile.run.pages * 65536;
 const outputLimit = new Error('output-limit');
 const protocol = 'wasi_snapshot_preview1';
 const allowedImports = new Set(profile.run.imports);
+const pythonDeniedImports = new Set([
+  'fd_readdir', 'fd_sync', 'path_create_directory', 'path_filestat_get', 'path_readlink',
+  'path_remove_directory', 'path_rename', 'path_unlink_file', 'poll_oneoff', 'sched_yield'
+]);
+// The interpreter can link its host extension, but cannot call the host.
+const pythonCallbacks = new Map([['host_result_cap', () => 0], ['host_call', () => -1]]);
 const asset = name => readCompilerAsset(root, name);
 
-async function compile(code) {
+async function compile(code, language) {
+  if (language !== 'c' && language !== 'cpp') throw new Error('unknown compiler language');
+  const cpp = language === 'cpp';
   const { BrowserClangRuntime } = await import(moduleFile('@wasm-idle/llvm-core/dist/clang/src/index.js'));
   class LocalClang extends BrowserClangRuntime {
     run(module, out, ...args) {
-      if (args[0] === 'wasm-ld') args.push('--strip-debug');
+      if (args[0] === 'wasm-ld') args.push(cpp ? '--strip-all' : '--strip-debug');
+      if (args[0] === 'clang') args = args.filter(arg => arg !== '-fcolor-diagnostics');
       return super.run(module, out, ...args);
     }
   }
@@ -27,7 +37,6 @@ async function compile(code) {
     runtimeBaseUrl: origin,
     manifest: JSON.parse(asset('runtime-manifest.v1.json')),
     maxAssetBytes: profile.compile.assetBytes,
-    log: true,
     stdout(chunk) {
       over ||= Buffer.byteLength(diagnostics) + Buffer.byteLength(chunk) > outputBytes;
       if (over) throw outputLimit;
@@ -43,7 +52,8 @@ async function compile(code) {
   process.stdout.write('compile-ready\n');
   try {
     const artifact = await runtime.compileArtifact(code, {
-      fileName: 'main.c', language: 'C', compileArgs: [...profile.compile.args],
+      fileName: cpp ? 'main.cpp' : 'main.c', language: cpp ? 'CPP' : 'C',
+      compileArgs: cpp ? ['-std=c++17', '-Oz', '-ferror-limit', '10'] : [...profile.compile.args],
       maxWasmMemoryBytes: memoryBytes
     });
     if (over) throw outputLimit;
@@ -52,17 +62,25 @@ async function compile(code) {
   } catch (error) {
     if (over || error === outputLimit) return { status: 'output-limit' };
     if (error instanceof WebAssembly.RuntimeError || error instanceof RangeError) return { status: 'compiler-fault' };
-    return { status: 'compile-error', diagnostics };
+    // The WASM host appends its exception after Clang's own source diagnostics.
+    const suffix = [error?.message, `${error?.message}\n${error?.stack}`]
+      .map(detail => `\x1b[91mError: ${detail}\x1b[0m\n`)
+      .find(tail => diagnostics.endsWith(tail));
+    const plain = stripVTControlCharacters(suffix ? diagnostics.slice(0, -suffix.length) : diagnostics);
+    return plain.trim() ? { status: 'compile-error', diagnostics: plain } : { status: 'compiler-fault' };
   }
 }
 
-async function run(program, input) {
+async function run(program, input, pythonCode) {
+  const python = pythonCode !== undefined;
   const { WASI, Fd, wasi } = await import(moduleFile(`${wasiPackage}/dist/index.js`));
-  const bytes = Buffer.from(program, 'base64');
-  if (bytes.length > programBytes) return { status: 'artifact-limit' };
+  const bytes = python ? readPythonAsset(pythonPath) : Buffer.from(program, 'base64');
+  if (!python && bytes.length > programBytes) return { status: 'artifact-limit' };
   const module = await WebAssembly.compile(bytes);
   const names = WebAssembly.Module.imports(module);
-  if (names.some(item => item.module !== protocol || item.kind !== 'function' || !allowedImports.has(item.name)))
+  if (names.some(({ module, kind, name }) => kind !== 'function' || (module === protocol ?
+    !allowedImports.has(name) && !(python && pythonDeniedImports.has(name)) :
+    !python || module !== 'micropython_wasm' || !pythonCallbacks.has(name))))
     return { status: 'capability-denied' };
 
   const streams = [[], []];
@@ -94,10 +112,14 @@ async function run(program, input) {
       return { ret: wasi.ERRNO_SUCCESS, nwritten: data.length };
     }
   }
-  const host = new WASI(['main.wasm'], [], [0, 1, 2].map(fd => new Stream(fd)), { debug: false });
-  const imports = Object.fromEntries(names.map(({ name }) => [name, host.wasiImport[name]]));
+  const argv = python ? ['micropython', '-c', pythonCode] : ['main.wasm'];
+  const host = new WASI(argv, [], [0, 1, 2].map(fd => new Stream(fd)), { debug: false });
+  const imports = Object.fromEntries(names.filter(item => item.module === protocol).map(({ name }) =>
+    [name, python && pythonDeniedImports.has(name) ? () => wasi.ERRNO_NOTSUP : host.wasiImport[name]]));
   try {
-    const instance = await WebAssembly.instantiate(module, { [protocol]: imports });
+    const instance = await WebAssembly.instantiate(module, {
+      [protocol]: imports, ...(python && { micropython_wasm: Object.fromEntries(pythonCallbacks) })
+    });
     const exitCode = host.start(instance);
     return {
       status: 'ran', exitCode, stdout: Buffer.concat(streams[0]).toString(), stderr: Buffer.concat(streams[1]).toString()
@@ -120,7 +142,7 @@ try {
     if (size > protocolBytes) throw new Error('input exceeds bound');
     chunks.push(chunk);
   }
-  const { mode, code, program, input, canary } = JSON.parse(Buffer.concat(chunks));
+  const { mode, code, language = 'c', program, input, canary } = JSON.parse(Buffer.concat(chunks));
   if (process.permission.has('fs.read', canary)) throw new Error('host canary is readable by worker');
   if (mode !== 'compile' && mode !== 'run') throw new Error('unknown probe phase');
   const pages = Number(pageArgument);
@@ -131,7 +153,8 @@ try {
   } catch (error) {
     if (!(error instanceof RangeError)) throw error;
   }
-  const result = mode === 'compile' ? await compile(code) : await run(program, input);
+  if (mode === 'run' && language === 'python' && typeof code !== 'string') throw new Error('missing Python source');
+  const result = mode === 'compile' ? await compile(code, language) : await run(program, input, language === 'python' ? code : undefined);
   process.stdout.write(JSON.stringify(result));
 } catch {
   process.stdout.write(JSON.stringify({ status: 'backend-fault' }));

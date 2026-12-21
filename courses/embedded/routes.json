@@ -1,0 +1,76 @@
+{
+  "format": "l-up-routes",
+  "schema": 1,
+  "routes": [
+    {
+      "id": "00000000-0000-4000-8000-000000000001",
+      "title": "嵌入式软件主线",
+      "active": true,
+      "revision": 1,
+      "steps": [
+        { "version": "embedded-c00-1", "requirement": "assessment" },
+        { "version": "embedded-c01-1", "requirement": "assessment" },
+        { "version": "embedded-c-core-1", "requirement": "assessment" },
+        { "version": "embedded-c-engineering-1", "requirement": "assessment" },
+        { "version": "embedded-e00-1", "requirement": "assessment" },
+        { "version": "embedded-c-1", "requirement": "assessment" },
+        { "version": "embedded-e01-1", "requirement": "assessment" },
+        { "version": "embedded-peripherals-1", "requirement": "assessment" },
+        { "version": "embedded-protocols-1", "requirement": "assessment" },
+        { "version": "embedded-rtos-1", "requirement": "assessment" },
+        { "version": "embedded-debugging-1", "requirement": "assessment" },
+        { "version": "embedded-build-quality-1", "requirement": "assessment" },
+        { "version": "embedded-comprehensive-1", "requirement": "assessment" }
+      ]
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000002",
+      "title": "嵌入式 Linux 主线",
+      "active": true,
+      "revision": 1,
+      "steps": [
+        { "version": "embedded-c00-1", "requirement": "assessment" },
+        { "version": "embedded-c01-1", "requirement": "assessment" },
+        { "version": "embedded-c-core-1", "requirement": "assessment" },
+        { "version": "embedded-c-engineering-1", "requirement": "assessment" },
+        { "version": "embedded-e00-1", "requirement": "assessment" },
+        { "version": "embedded-linux-foundation-1", "requirement": "assessment" },
+        { "version": "embedded-linux-system-1", "requirement": "assessment" },
+        { "version": "embedded-linux-apps-1", "requirement": "assessment" },
+        { "version": "embedded-linux-porting-1", "requirement": "assessment" },
+        { "version": "embedded-build-quality-1", "requirement": "assessment" },
+        { "version": "embedded-comprehensive-1", "requirement": "assessment" }
+      ]
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000003",
+      "title": "协议与应用主线",
+      "active": true,
+      "revision": 1,
+      "steps": [
+        { "version": "embedded-c01-1", "requirement": "assessment" },
+        { "version": "embedded-c-core-1", "requirement": "assessment" },
+        { "version": "embedded-c-1", "requirement": "assessment" },
+        { "version": "embedded-peripherals-1", "requirement": "assessment" },
+        { "version": "embedded-protocols-1", "requirement": "assessment" },
+        { "version": "embedded-network-iot-1", "requirement": "assessment" },
+        { "version": "embedded-linux-system-1", "requirement": "assessment" },
+        { "version": "embedded-comprehensive-1", "requirement": "assessment" }
+      ]
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000004",
+      "title": "C++ 工程分支",
+      "active": true,
+      "revision": 1,
+      "steps": [
+        { "version": "embedded-c01-1", "requirement": "assessment" },
+        { "version": "embedded-c-core-1", "requirement": "assessment" },
+        { "version": "embedded-c-engineering-1", "requirement": "assessment" },
+        { "version": "embedded-cpp-1", "requirement": "assessment" },
+        { "version": "embedded-cpp-practice-1", "requirement": "assessment" },
+        { "version": "embedded-build-quality-1", "requirement": "assessment" }
+      ]
+    }
+  ]
+}

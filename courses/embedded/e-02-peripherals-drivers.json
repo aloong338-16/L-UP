@@ -1,0 +1,135 @@
+{
+  "course": "embedded-peripherals",
+  "version": "embedded-peripherals-1",
+  "title": "嵌入式外设与驱动基础",
+  "symbol": "P",
+  "category": "嵌入式核心",
+  "lessons": [
+    {
+      "id": "register-access",
+      "title": "寄存器访问与驱动分层",
+      "text": "外设驱动通常位于应用和硬件之间。最底层负责寄存器读写和芯片差异，中间层提供稳定的设备接口，上层只关心业务。寄存器访问前要确认地址、宽度、读写属性和复位值。不要把一个芯片的寄存器结构复制到另一个芯片上就认为兼容；驱动的第一步是阅读参考手册，并把硬件假设写进接口和初始化顺序。",
+      "example": "struct gpio_ops {\n    int (*set_mode)(unsigned pin, unsigned mode);\n    int (*write)(unsigned pin, bool high);\n};",
+      "note": "抽象层不应隐藏错误状态，例如非法引脚、外设未时钟使能和总线忙都应能被调用者发现。",
+      "exercise": {
+        "id": "driver-layer",
+        "prompt": "驱动分层的主要目的是什么？",
+        "options": ["隔离硬件差异并保持上层接口稳定", "让寄存器自动初始化", "取消所有错误处理"],
+        "answer": 0,
+        "explanation": "分层让芯片适配代码和业务逻辑分离，便于迁移、测试和排查。"
+      }
+    },
+    {
+      "id": "gpio",
+      "title": "GPIO：输入、输出与按键去抖",
+      "text": "GPIO 是最常见的数字输入输出外设。配置引脚时要明确端口、编号、方向、上下拉和初始电平。机械按键在按下和释放瞬间会抖动，直接读取可能得到多个边沿；软件去抖可以在检测到变化后等待稳定时间，也可以用状态机和定时采样确认。输出控制还要注意上电默认状态，避免初始化过程中误触发外部设备。",
+      "example": "enum key_state { KEY_UP, KEY_DEBOUNCE, KEY_DOWN };\n/* 定时采样并在稳定若干次后确认状态 */",
+      "note": "去抖时间应通过实验或规格确定，不要随意写一个很大的 delay 阻塞系统。",
+      "exercise": {
+        "id": "gpio-debounce",
+        "prompt": "按键去抖的核心目标是什么？",
+        "options": ["只把稳定状态报告给上层", "让按键电压变高", "关闭所有中断"],
+        "answer": 0,
+        "explanation": "去抖用于过滤机械触点在短时间内产生的重复变化。"
+      }
+    },
+    {
+      "id": "timer-pwm",
+      "title": "定时器、计数器与 PWM",
+      "text": "定时器可以按时钟计数、产生比较事件或捕获输入边沿。PWM 通过周期和占空比控制平均输出，常见于电机、蜂鸣器和调光。计算周期时要明确时钟频率、预分频和计数器位宽，并检查舍入误差。改变占空比时还要考虑更新时机，避免在一个周期中途写入造成毛刺。",
+      "example": "period = timer_clock / frequency;\nduty_counts = period * duty_percent / 100;",
+      "note": "这里是概念公式，真实寄存器通常还包含预分频、自动重装和影子寄存器。",
+      "exercise": {
+        "id": "pwm-duty",
+        "prompt": "PWM 占空比主要描述什么？",
+        "options": ["一个周期内高电平所占的比例", "总线地址", "中断优先级"],
+        "answer": 0,
+        "explanation": "占空比是高电平持续时间与周期的比值。"
+      }
+    },
+    {
+      "id": "uart",
+      "title": "UART 收发与环形缓冲区",
+      "text": "UART 是异步串行接口，常见参数包括波特率、数据位、停止位和校验位。接收路径可以由轮询、中断或 DMA 驱动。中断里只负责读取硬件寄存器并把字节放入缓冲区，协议解析交给主循环或任务。缓冲区满时必须定义策略：丢新数据、覆盖旧数据或报告错误。发送也要处理硬件忙、超时和断电重启期间的残留状态。",
+      "example": "int uart_receive_byte(uint8_t *out) {\n    if (ring_empty()) return 0;\n    *out = ring_pop();\n    return 1;\n}",
+      "note": "串口参数不匹配时常见现象是乱码，但也要排查接线、电平、时钟和数据处理速度。",
+      "exercise": {
+        "id": "uart-isr",
+        "prompt": "UART 接收中断最适合做什么？",
+        "options": ["尽快取走字节并记录事件", "在中断里解析完整协议并等待回复", "无限阻塞"],
+        "answer": 0,
+        "explanation": "短 ISR 可以降低丢字节和系统延迟风险，复杂解析放到任务或主循环。"
+      }
+    },
+    {
+      "id": "spi",
+      "title": "SPI：模式、片选与全双工",
+      "text": "SPI 通常包含时钟、发送、接收和片选信号。CPOL 与 CPHA 共同决定四种时序模式，主从设备必须匹配。多个从设备可以共享时钟和数据线，但片选必须正确控制；有些器件在片选拉高时结束一次事务。SPI 没有统一的设备发现机制，驱动需要知道寄存器命令、读写位、空字节和响应长度。",
+      "example": "spi_select();\nspi_transfer(0x80 | register_id);\nvalue = spi_transfer(0x00);\nspi_deselect();",
+      "note": "读操作常需要发送填充字节来产生时钟，不能把“发送”和“接收”理解成两个完全独立的步骤。",
+      "exercise": {
+        "id": "spi-mode",
+        "prompt": "SPI 设备通信前最需要匹配哪项时序配置？",
+        "options": ["CPOL 和 CPHA", "文件权限", "进程 ID"],
+        "answer": 0,
+        "explanation": "时钟极性和相位不匹配会导致采样时刻错误。"
+      }
+    },
+    {
+      "id": "i2c",
+      "title": "I2C：地址、ACK 与总线状态",
+      "text": "I2C 使用时钟线和数据线连接多个设备，设备通过地址区分。一次事务包含起始条件、地址和读写方向、数据字节、ACK/NACK 以及停止条件。总线可能被设备拉低、仲裁失败或在异常复位后保持忙状态。驱动要设置超时，必要时执行恢复流程，并把 NACK、仲裁丢失和总线错误区分开，便于上层决定重试还是报告故障。",
+      "example": "start();\nwrite(address << 1 | WRITE);\nwrite(register_id);\nrepeated_start();\nwrite(address << 1 | READ);\nvalue = read_nack();\nstop();",
+      "note": "地址格式、7 位/10 位地址和读写位的组合要以控制器 API 定义为准，不要重复左移。",
+      "exercise": {
+        "id": "i2c-ack",
+        "prompt": "I2C 中的 NACK 通常表示什么？",
+        "options": ["接收方没有确认该字节或事务", "总线一定已经损坏", "数据必然正确"],
+        "answer": 0,
+        "explanation": "NACK 是协议层的未确认信号，具体原因还要结合地址、阶段和设备状态判断。"
+      }
+    },
+    {
+      "id": "adc-dma",
+      "title": "ADC、采样误差与 DMA",
+      "text": "ADC 把模拟电压转换为数字码，分辨率决定量化级数，参考电压决定量程。采样时间过短、输入阻抗过高、噪声和参考电压波动都会影响结果。DMA 可以在外设和内存之间搬运一批数据，让 CPU 只在半满、满或错误时处理。使用 DMA 时必须确认缓冲区生命周期、缓存一致性、环形模式和中断标志清除顺序。",
+      "example": "uint16_t samples[64];\n/* ADC + DMA 将样本写入 samples，任务收到完成事件后处理 */",
+      "note": "样本数组的容量、对齐和所有权要明确，不能在 DMA 仍使用时释放或复用。",
+      "exercise": {
+        "id": "dma-purpose",
+        "prompt": "DMA 的主要价值是什么？",
+        "options": ["减少 CPU 逐字节搬运的负担", "提高所有 ADC 的分辨率", "替代协议解析"],
+        "answer": 0,
+        "explanation": "DMA 把规则的数据搬运交给硬件，CPU 可以处理其他任务。"
+      }
+    },
+    {
+      "id": "error-retry",
+      "title": "超时、错误码与驱动恢复",
+      "text": "可靠驱动不会把所有失败都返回成 -1。至少要区分参数错误、设备未响应、总线忙、超时、校验失败和硬件故障。重试必须有上限和退避，不能在永久断线时无限占用 CPU。恢复流程应明确哪些状态可以重新初始化，哪些情况需要上层复位设备或进入降级模式。日志中记录接口、阶段、错误码和关键参数，但不要在高频中断路径输出大量文本。",
+      "example": "for (unsigned attempt = 0; attempt < 3; ++attempt) {\n    int rc = sensor_read(&value);\n    if (rc == 0) return 0;\n    if (rc != ERROR_NACK) return rc;\n}\nreturn ERROR_TIMEOUT;",
+      "note": "重试不是万能修复；连续 NACK 可能表示地址错误或设备断电，应避免无意义重试。",
+      "exercise": {
+        "id": "retry-limit",
+        "prompt": "驱动重试为什么必须设置上限？",
+        "options": ["避免永久故障阻塞系统", "让错误更难发现", "保证每次都成功"],
+        "answer": 0,
+        "explanation": "有限重试可以保持系统响应能力，并把不可恢复错误交给上层处理。"
+      }
+    },
+    {
+      "id": "peripheral-lab",
+      "title": "综合实验：模拟传感器驱动",
+      "text": "本实验实现一个模拟 I2C 传感器驱动。设备返回温度和状态寄存器，模拟层可以注入 NACK、超时和 CRC 错误。驱动要提供初始化、读取样本和恢复接口，使用超时、错误码和测试替身。学习重点是把协议事务、数据校验、驱动分层和故障注入结合起来，而不是依赖某个具体芯片。",
+      "example": "struct sensor_ops {\n    int (*read_reg)(uint8_t reg, uint8_t *data, size_t length);\n    int (*reset)(void);\n};",
+      "note": "先写模拟设备和测试，再写硬件适配层；这样没有开发板也能验证上层行为。",
+      "exercise": {
+        "id": "driver-test",
+        "prompt": "模拟驱动实验最有价值的测试是什么？",
+        "options": ["正常读数、超时、NACK 和校验错误", "只测一次正常读数", "删除错误路径"],
+        "answer": 0,
+        "explanation": "故障注入能验证驱动是否真正处理了现实中的异常状态。"
+      }
+    }
+  ]
+}

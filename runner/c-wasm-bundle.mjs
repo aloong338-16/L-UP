@@ -7,6 +7,14 @@ export const modulesDir = 'node_modules';
 export const compilerPackage = '@live-codes/clang-wasm';
 export const wasiPackage = '@bjorn3/browser_wasi_shim';
 export const bundleCode = new URL(import.meta.url);
+export const pythonFile = 'micropython-wasi.wasm';
+
+export function readPythonAsset(path) {
+  const bytes = readSized(path, 370907);
+  if (hash(bytes) !== '1c054a4d21d4a6589bc568821ebf562889988ddaaf8a17a2e2985a56cf228051')
+    throw mismatch();
+  return bytes;
+}
 
 // The trusted app pins this profile; the copy in the bundle cannot authorize new settings.
 export const profile = {

@@ -38,6 +38,30 @@ async function client(t, service = simulate) {
   return { ...app, sent, call, file };
 }
 
+test('旧版 AI 策略无 review 列时可升级，保留配置和调用记录', async t => {
+  const { call, file, restart, sent } = await client(t);
+  await call();
+  await call('/general', { revision: 0, ...general });
+  await call('/policy', enable(1, 37));
+  await call('/general/test', consent(2));
+  const before = await call();
+  const db = new DatabaseSync(file);
+  try {
+    db.exec('ALTER TABLE ai_policy DROP COLUMN review');
+  } finally {
+    db.close();
+  }
+  await restart();
+  const upgraded = await call();
+  assert.equal(upgraded.review, false);
+  assert.equal(upgraded.enabled, true);
+  assert.equal(upgraded.daily, 37);
+  assert.equal(upgraded.revision, 2);
+  assert.deepEqual(upgraded.roles.general, { ...before.roles.general, ready: false });
+  assert.deepEqual(upgraded.recent, before.recent);
+  assert.equal(sent.length, 1);
+});
+
 test('未授权零调用；只有搜索可单测，不承担讲解；双配置按角色隔离且无检索工具', async t => {
   const { call, sent, file } = await client(t);
   const empty = await call();

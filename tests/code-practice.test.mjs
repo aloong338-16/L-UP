@@ -121,6 +121,7 @@ test('M09b: bounded concurrency, stale result, unavailable backend and hidden fa
   try {
     await started;
     await A.api(route('judge'), { published, revision }, 429);
+    await A.api('code/playground', { language: 'c', code: 'int main(void) {}', input: '' }, 429);
     await A.save(version, 'drafts/compare', 'int main(void) { return 0; }');
   } finally {
     release();
@@ -133,4 +134,49 @@ test('M09b: bounded concurrency, stale result, unavailable backend and hidden fa
   assert.deepEqual(await A.api(route('judge'), body), { kind: 'compile-limit', reason: 'timeout' });
   compileResult = { status: 'backend-fault' };
   await A.api(route('judge'), body, 503);
+});
+
+test('C programs without cases and the playground use the same bounded runner and do not record attempts', async t => {
+  const calls = [];
+  const app = await setup(undefined, undefined, {
+    available: () => true,
+    async compile(source) {
+      calls.push(source);
+      return source === 'broken' ? { status: 'compile-error', diagnostics: 'expected declaration' } : binary;
+    },
+    async run(_, input) { return { ...output(input), stderr: 'diagnostic\n', exitCode: 2 }; }
+  });
+  t.after(app.cleanup);
+  const A = client(app.origin);
+  const course = { ...fixture, lessons: [fixture.lessons[1]] };
+  await A.api('courses', course, 201);
+  const first = await A.study(version);
+  assert.equal(first.codeAvailable, true);
+  assert(!first.lessons[0].exercise.samples);
+  assert.deepEqual(await A.api('code/status'), { available: true, languages: ['c'] });
+  const code = 'int main(void) { return 2; }';
+  const { revision } = await A.save(version, 'drafts/draft', code);
+  const saved = { published: first.published, revision };
+  const result = { kind: 'run', stdout: 'hello\n', stderr: 'diagnostic\n', exitCode: 2 };
+  await A.api(route('judge', 'draft'), saved, 400);
+  await A.api(route('run', 'draft'), { ...saved, input: '', code }, 400);
+  await A.api(route('run', 'draft'), { ...saved, revision: revision + 1, input: '' }, 409);
+  assert.deepEqual(await A.api(route('run', 'draft'), { ...saved, input: 'hello\n' }), result);
+
+  const free = { language: 'c', code, input: 'hello\n' };
+  await A.api('code/playground', { ...free, language: 'cpp' }, 503);
+  for (const patch of [{ language: 'unknown' }, { code: ' ' }, { input: '\0' },
+    { input: 'x'.repeat(16385) }, { code: 'x'.repeat(20001) }, { flags: [] }]) {
+    await A.api('code/playground', { ...free, ...patch }, 400);
+  }
+  const external = await fetch(`${app.origin}/api/code/playground`, {
+    method: 'POST', headers: { Origin: 'http://example.invalid', 'Content-Type': 'application/json' },
+    body: JSON.stringify(free)
+  });
+  assert.equal(external.status, 403);
+  assert.deepEqual(await A.api('code/playground', { ...free, code: 'broken' }),
+    { kind: 'compile-error', diagnostics: 'expected declaration' });
+  assert.deepEqual(await A.api('code/playground', free), result);
+  assert.deepEqual(calls, [code, 'broken', code]);
+  assert.deepEqual((await A.study(version)).attempts, []);
 });

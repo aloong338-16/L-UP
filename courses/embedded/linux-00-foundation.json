@@ -1,0 +1,149 @@
+{
+  "course": "embedded-linux-foundation",
+  "version": "embedded-linux-foundation-1",
+  "title": "Linux 系统基础",
+  "symbol": "L",
+  "category": "Linux",
+  "lessons": [
+    {
+      "id": "linux-model",
+      "title": "Linux 与嵌入式 Linux",
+      "text": "Linux 是内核，不等于一个完整发行版。发行版把内核、命令行工具、库、服务和包管理组合起来；嵌入式 Linux 通常根据设备资源和用途裁剪成自己的系统。学习时要区分内核空间与用户空间：应用通过系统调用请求内核服务，不能直接访问任意硬件。理解这个边界后，进程、文件、设备节点和驱动的关系会清晰很多。",
+      "example": "应用程序 -> C 库 -> 系统调用 -> Linux 内核 -> 驱动 -> 硬件",
+      "note": "不同发行版的命令和目录细节会有差异，但文件描述符、进程和系统调用等核心概念相对稳定。",
+      "exercise": {
+        "id": "kernel-distro",
+        "prompt": "Linux 内核和发行版的关系是什么？",
+        "options": ["内核是核心，发行版还包含用户空间组件", "两者完全同义", "发行版只是一根网线"],
+        "answer": 0,
+        "explanation": "内核提供核心机制，发行版或嵌入式系统还需要工具、库、初始化和应用。"
+      }
+    },
+    {
+      "id": "shell-path",
+      "title": "终端、Shell、路径与文件",
+      "text": "Shell 读取命令、展开参数并启动程序。Linux 路径以 / 开始的绝对路径和相对于当前目录的相对路径组成，. 表示当前目录，.. 表示父目录。文件名可以包含空格和特殊字符，因此脚本中要正确引用变量。先用 pwd、ls、cd、mkdir、cp、mv、rm 建立对文件系统的基本感觉，再学习更复杂的命令组合。",
+      "example": "pwd\nmkdir -p project/src\ncd project\nprintf '%s\\n' \"hello\" > README.txt",
+      "note": "删除命令不可逆，学习时先在独立临时目录练习，并确认当前路径。",
+      "exercise": {
+        "id": "absolute-path",
+        "prompt": "以 / 开头的路径是什么？",
+        "options": ["绝对路径", "只能在 Windows 使用的路径", "临时变量"],
+        "answer": 0,
+        "explanation": "以根目录 / 开始的路径不依赖当前工作目录。"
+      }
+    },
+    {
+      "id": "pipes-redirection",
+      "title": "重定向、管道与命令组合",
+      "text": "标准输入、标准输出和标准错误是进程启动时常见的三个文件描述符。> 把标准输出写入文件，>> 追加，2> 重定向错误，| 把前一个命令的输出连接到后一个命令的输入。组合命令时要区分“数据流”和“退出状态”，脚本还应在失败时停止或明确处理。",
+      "example": "grep -n \"ERROR\" app.log > errors.txt\ncat app.log | grep \"timeout\" | wc -l\ncommand 2> errors.log",
+      "note": "管道中最后一条命令成功不一定代表前面所有命令都成功，脚本需要考虑 pipefail 等策略。",
+      "exercise": {
+        "id": "stderr",
+        "prompt": "2> 的作用是什么？",
+        "options": ["重定向标准错误", "把输入转成二进制", "删除文件"],
+        "answer": 0,
+        "explanation": "文件描述符 2 通常是标准错误。"
+      }
+    },
+    {
+      "id": "text-tools",
+      "title": "grep、sed、awk、find 与 xargs",
+      "text": "文本工具是嵌入式开发中排查日志和构建输出的基础。grep 用于匹配，sed 适合流式替换，awk 适合按列处理，find 按条件查找文件，sort 和 uniq 做整理，xargs 把输入转换成参数。复杂命令要先拆开验证，特别注意空格、特殊字符和文件名中的换行。",
+      "example": "find build -name '*.map' -print\nawk '/\\.text/ {print $1, $2}' firmware.map\ngrep -R \"undefined reference\" build/",
+      "note": "先对少量样本运行，再扩大到整个目录，避免误删或误改大量文件。",
+      "exercise": {
+        "id": "find-purpose",
+        "prompt": "find 最适合做什么？",
+        "options": ["按条件查找文件", "编译 C 程序", "启动网络服务"],
+        "answer": 0,
+        "explanation": "find 可以按名称、类型、时间和大小等条件搜索文件。"
+      }
+    },
+    {
+      "id": "permissions",
+      "title": "用户、组、权限与环境变量",
+      "text": "Linux 文件权限按所有者、组和其他用户分别控制读、写、执行。执行脚本需要执行权限，但能读文件不代表能进入其父目录。环境变量影响 PATH、编译器、库搜索和程序配置，export 让子进程继承变量。不要为了“方便”给整个目录 777；应最小化权限并记录服务需要哪些身份。",
+      "example": "id\nls -l script.sh\nchmod u+x script.sh\nexport PATH=\"$HOME/toolchain/bin:$PATH\"",
+      "note": "权限问题排查要同时看文件本身、父目录、进程用户和可能的 ACL。",
+      "exercise": {
+        "id": "chmod-x",
+        "prompt": "脚本提示 Permission denied，最先检查什么？",
+        "options": ["文件和父目录的权限及执行位", "删除 Shell", "修改文件扩展名"],
+        "answer": 0,
+        "explanation": "权限问题需要从进程身份、路径和执行位一起检查。"
+      }
+    },
+    {
+      "id": "process-jobs",
+      "title": "进程、作业与信号",
+      "text": "进程是正在运行的程序实例，有自己的地址空间、文件描述符和环境。Shell 可以把进程放到后台，jobs、fg、bg 管理作业。信号是内核或其他进程发送的异步通知，SIGTERM 通常请求程序退出，SIGKILL 无法被程序捕获。服务应处理退出信号，关闭文件、保存状态并返回有意义的退出码。",
+      "example": "my_service &\njobs\nkill -TERM 1234\nwait 1234",
+      "note": "不要把 kill 命令理解为一定“强制杀死”；信号种类决定程序是否有机会清理。",
+      "exercise": {
+        "id": "sigterm",
+        "prompt": "优雅停止服务通常先发送什么信号？",
+        "options": ["SIGTERM", "SIGKILL", "SIGSTOP 后删除磁盘"],
+        "answer": 0,
+        "explanation": "SIGTERM 允许程序捕获并执行清理；必要时才使用 SIGKILL。"
+      }
+    },
+    {
+      "id": "shell-script",
+      "title": "Shell 脚本与自动化",
+      "text": "Shell 脚本适合串联构建、收集日志和部署步骤。可靠脚本要引用变量、检查命令返回值、区分临时目录和用户目录，并在危险操作前打印目标。set -euo pipefail 可以暴露许多错误，但复杂条件仍要显式处理。脚本应写注释和使用说明，不要依赖交互式别名。",
+      "example": "#!/usr/bin/env bash\nset -euo pipefail\nbuild_dir=\"${1:-build}\"\ncmake -S . -B \"$build_dir\"\ncmake --build \"$build_dir\"",
+      "note": "参数默认值和双引号能减少路径为空格、变量未设置带来的事故。",
+      "exercise": {
+        "id": "script-quote",
+        "prompt": "Shell 脚本为什么要给路径变量加双引号？",
+        "options": ["避免空格和通配符被错误拆分", "让变量变成常量", "让程序获得 root 权限"],
+        "answer": 0,
+        "explanation": "引用能让变量内容作为一个参数传递。"
+      }
+    },
+    {
+      "id": "build-tools",
+      "title": "GCC、Make、CMake 与 ELF",
+      "text": "Linux 开发中经常通过 GCC 或 Clang 编译 C/C++，用 Make 或 CMake 管理构建。ELF 是常见的目标文件和可执行文件格式，包含代码段、数据段、符号和重定位信息。静态链接把代码放进程序，动态链接在运行时加载共享库。排查“程序找不到库”时，要检查 ldd、RPATH、LD_LIBRARY_PATH 和目标文件架构。",
+      "example": "file app\nreadelf -h app\nldd app\ncmake -S . -B build && cmake --build build",
+      "note": "不要把主机 ELF 直接复制到不同架构的设备上，先确认架构、ABI 和动态库环境。",
+      "exercise": {
+        "id": "elf",
+        "prompt": "ELF 文件通常保存什么？",
+        "options": ["程序代码、数据和符号等信息", "只保存图片", "只保存 Shell 历史"],
+        "answer": 0,
+        "explanation": "ELF 是 Linux 常见的目标文件和可执行文件格式。"
+      }
+    },
+    {
+      "id": "proc-sysfs",
+      "title": "/proc、sysfs 与设备节点",
+      "text": "/proc 提供许多进程和内核运行信息，/sys 通常通过 sysfs 展示设备模型、驱动和内核对象。/dev 下的设备节点是用户空间访问设备的入口之一，但节点本身不等于硬件功能，真正行为由驱动实现。阅读这些虚拟文件时要注意它们是动态视图，不要把一次输出当成永久配置。",
+      "example": "cat /proc/cpuinfo\ncat /proc/meminfo\nfind /sys/class -maxdepth 2 -type l\nls -l /dev/tty*",
+      "note": "写入 sysfs 前先读设备文档，错误的值可能改变系统状态。",
+      "exercise": {
+        "id": "proc-purpose",
+        "prompt": "/proc 主要提供什么？",
+        "options": ["进程和内核运行信息的虚拟视图", "只存放用户图片", "编译器安装包"],
+        "answer": 0,
+        "explanation": "/proc 是内核导出的动态信息接口。"
+      }
+    },
+    {
+      "id": "linux-lab",
+      "title": "综合实验：构建与诊断脚本",
+      "text": "本实验编写一个脚本：在干净目录配置并构建 CMake 项目，保存编译日志，检查生成物架构和依赖，启动一个模拟服务，收集进程、/proc、日志和退出状态，最后生成诊断报告。要求脚本可重复运行、失败时保留现场，不修改用户目录中的未知文件。",
+      "example": "report/\n  build.log\n  process.txt\n  dependencies.txt\n  summary.txt",
+      "note": "自动化的价值是把手工步骤变成可复查证据，而不是把危险命令隐藏起来。",
+      "exercise": {
+        "id": "linux-lab",
+        "prompt": "诊断脚本最重要的安全边界是什么？",
+        "options": ["限制目录、保留日志并检查失败", "默认删除所有旧文件", "忽略退出码"],
+        "answer": 0,
+        "explanation": "脚本必须可追踪、可恢复，并避免对未知数据做破坏性操作。"
+      }
+    }
+  ]
+}

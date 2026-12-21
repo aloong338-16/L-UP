@@ -1,8 +1,8 @@
 import { DatabaseSync } from 'node:sqlite';
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { createHash, randomUUID } from 'node:crypto';
 import { trackRecordChange } from './learning-sync.mjs';
-import { codeDraftError, codeLanguages } from './public/code-draft.js';
+import { codeCaseLimits, codeDraftError, codeLanguages, validCodeCaseText } from './public/code-draft.js';
 import { pdfLimits, pdfPage, pdfSections } from './public/pdf-scope.js';
 import { excerptId, sourceId, webLimits, webParagraphs } from './public/web-scope.js';
 
@@ -32,14 +32,15 @@ function invalid(path, message) {
 
 function validateCodeCases(cases, path) {
   fields(cases, path, ['samples', 'hidden']);
-  for (const [name, limit] of [['samples', 3], ['hidden', 5]]) {
+  for (const name of ['samples', 'hidden']) {
+    const limit = codeCaseLimits[name];
     if (!Array.isArray(cases[name]) || cases[name].length < 1 || cases[name].length > limit)
       invalid(`${path}.${name}`, `需要 1 至 ${limit} 组用例`);
     for (const [i, item] of cases[name].entries()) {
       const at = `${path}.${name}[${i}]`;
       fields(item, at, ['input', 'output']);
       for (const value of [item.input, item.output]) {
-        if (typeof value !== 'string' || !value.isWellFormed() || value.includes('\0') || Buffer.byteLength(value) > 2048)
+        if (!validCodeCaseText(value))
           invalid(at, '输入和预期输出均须为不超过 2 KiB 的有效文本');
       }
     }
@@ -232,13 +233,62 @@ export function publish(db, body, source) {
   return { versions: courses.map(item => item.version) };
 }
 
-export function openLibrary(file, demo) {
+function embeddedCourses() {
+  const directory = new URL('./courses/embedded/', import.meta.url);
+  return readdirSync(directory, { withFileTypes: true })
+    .filter(item => item.isFile() && item.name.endsWith('.json') && item.name !== 'routes.json')
+    .sort((a, b) => a.name.localeCompare(b.name))
+    .map(item => JSON.parse(readFileSync(new URL(item.name, directory))));
+}
+
+function embeddedRoutes() {
+  return JSON.parse(readFileSync(new URL('./courses/embedded/routes.json', import.meta.url)));
+}
+
+function seedEmbeddedCourses(db) {
+  const existing = new Set(db.prepare('SELECT id FROM course_version').all().map(item => item.id));
+  const courses = embeddedCourses().filter(item => !existing.has(item.version));
+  for (let i = 0; i < courses.length; i += 20) {
+    insertCourses(db, courses.slice(i, i + 20).map((item, index) =>
+      validateCourse(item, `内置课程 ${i + index + 1}`)), 'builtin');
+  }
+}
+
+function seedEmbeddedRoutes(db) {
+  const pack = embeddedRoutes();
+  fields(pack, '内置路线包', ['format', 'schema', 'routes']);
+  if (pack.format !== routeFormat || pack.schema !== routeSchema) {
+    throw new Problem(400, '内置路线包格式或版本无效');
+  }
+  const existing = new Set(db.prepare('SELECT id FROM route').all().map(item => item.id));
+  const insertRoute = db.prepare('INSERT INTO route VALUES (?, ?, ?, ?)');
+  const insertStep = db.prepare('INSERT INTO route_step VALUES (?, ?, ?, ?)');
+  for (const [index, item] of pack.routes.entries()) {
+    if (existing.has(item.id)) continue;
+    const title = text(item.title, `内置路线 ${index + 1}.title`, 100).trim();
+    const steps = routeStepRows(db, item.steps, `内置路线 ${index + 1}.`);
+    insertRoute.run(item.id, title, Number(item.active ?? true), 1);
+    steps.forEach(({ version, requirement }, position) =>
+      insertStep.run(item.id, position, version, requirement));
+    existing.add(item.id);
+  }
+}
+
+function seedEmbeddedContent(db) {
+  if (db.prepare("SELECT 1 FROM seed_state WHERE name='embedded-2.0'").get()) return;
+  seedEmbeddedCourses(db);
+  seedEmbeddedRoutes(db);
+  db.prepare('INSERT INTO seed_state VALUES (?)').run('embedded-2.0');
+}
+
+export function openLibrary(file, demo, { seed = false } = {}) {
   const db = new DatabaseSync(file);
   try {
     db.exec('PRAGMA busy_timeout=2000');
     transaction(db, () => {
       db.exec(`
         CREATE TABLE IF NOT EXISTS library (kind TEXT PRIMARY KEY);
+        CREATE TABLE IF NOT EXISTS seed_state (name TEXT PRIMARY KEY);
         CREATE TABLE IF NOT EXISTS course_version (
           id TEXT PRIMARY KEY, course TEXT NOT NULL, title TEXT NOT NULL,
           symbol TEXT NOT NULL, category TEXT NOT NULL, lessons TEXT NOT NULL
@@ -356,11 +406,16 @@ export function openLibrary(file, demo) {
       const kind = demo ? 'demo' : 'personal';
       const existing = db.prepare('SELECT kind FROM library').get();
       if (existing && existing.kind !== kind) throw new Error('学习库类型不匹配');
-      if (existing) return;
+      if (existing) {
+        if (seed && !demo) seedEmbeddedContent(db);
+        return;
+      }
       db.prepare('INSERT INTO library VALUES (?)').run(kind);
       if (demo) {
         const courses = JSON.parse(readFileSync(new URL('./tests/fixtures/courses.json', import.meta.url)));
         insertCourses(db, validateBatch(courses), 'demo');
+      } else if (seed) {
+        seedEmbeddedContent(db);
       }
     });
   } catch (error) {
@@ -513,6 +568,99 @@ export function changeRoute(db, id, body, method) {
       insert.run(id, i, item.version, required);
     }
     return { id };
+  });
+}
+
+const routeFormat = 'l-up-routes';
+const routeSchema = 1;
+
+function routeStepRows(db, steps, path = '路线') {
+  if (!Array.isArray(steps) || !steps.length || steps.length > 100) {
+    invalid(path, '请选择 1 至 100 个课程版本');
+  }
+  const used = new Set();
+  return steps.map((item, i) => {
+    const at = `${path}第 ${i + 1} 步`;
+    fields(item, at, ['version', 'published', 'requirement']);
+    identifier(item.version, `${at}.version`, used);
+    const { lessons, published } = versionFor(db, item.version);
+    if (item.published !== undefined && published !== item.published) {
+      throw new Problem(409, `${at}课程版本已变化，请刷新后重新选择`);
+    }
+    const required = stagesFor(lessons).length ? 'assessment' : 'reading';
+    if (item.requirement !== required) {
+      invalid(at, required === 'assessment' ? '须通过全部阶段考核' : '请确认以完成阅读为条件');
+    }
+    return { version: item.version, requirement: required, published };
+  });
+}
+
+export function routesExport(db) {
+  const rows = db.prepare('SELECT id, title, active, revision FROM route ORDER BY rowid').all();
+  const steps = db.prepare('SELECT route, position, version, requirement FROM route_step ORDER BY route, position');
+  const courses = new Map(listCourses(db).map(item => [item.id, item]));
+  return {
+    format: routeFormat,
+    schema: routeSchema,
+    routes: rows.map(row => ({
+      id: row.id,
+      title: row.title,
+      active: Boolean(row.active),
+      revision: row.revision,
+      steps: steps.all().filter(item => item.route === row.id).map(item => ({
+        version: item.version,
+        requirement: item.requirement,
+        published: courses.get(item.version)?.published
+      }))
+    }))
+  };
+}
+
+export function routesImport(db, body) {
+  fields(body, '路线包', ['format', 'schema', 'routes']);
+  if (body.format !== routeFormat || body.schema !== routeSchema) {
+    invalid('路线包', '不支持的路线包格式或版本');
+  }
+  if (!Array.isArray(body.routes) || !body.routes.length || body.routes.length > 100) {
+    invalid('路线包.routes', '需要 1 至 100 条路线');
+  }
+  return transaction(db, () => {
+    const insertRoute = db.prepare('INSERT INTO route VALUES (?, ?, ?, ?)');
+    const insertStep = db.prepare('INSERT INTO route_step VALUES (?, ?, ?, ?)');
+    const existing = new Map(db.prepare('SELECT id, title, active, revision FROM route').all()
+      .map(item => [item.id, item]));
+    const imported = [];
+    const skipped = [];
+    for (const [index, item] of body.routes.entries()) {
+      const path = `路线 ${index + 1}`;
+      fields(item, path, ['id', 'title', 'active', 'revision', 'steps']);
+      const title = text(item.title, `${path}.title`, 100).trim();
+      if (item.active !== undefined && typeof item.active !== 'boolean') invalid(`${path}.active`, '需要布尔值');
+      const normalized = routeStepRows(db, item.steps, `${path}.`);
+      const originalId = item.id;
+      if (originalId !== undefined &&
+          (typeof originalId !== 'string' || !/^[\da-f-]{36}$/.test(originalId))) {
+        invalid(`${path}.id`, '路线 ID 无效');
+      }
+      const routeId = originalId && !existing.has(originalId) ? originalId : randomUUID();
+      if (originalId && existing.has(originalId)) {
+        const current = existing.get(originalId);
+        const currentSteps = db.prepare('SELECT version, requirement FROM route_step WHERE route=? ORDER BY position')
+          .all(originalId);
+        const same = current.title === title && Boolean(current.active) === (item.active ?? true) &&
+          JSON.stringify(currentSteps) === JSON.stringify(normalized.map(({ version, requirement }) => ({ version, requirement })));
+        if (same) {
+          skipped.push(originalId);
+          continue;
+        }
+      }
+      insertRoute.run(routeId, title, Number(item.active ?? true), 1);
+      normalized.forEach(({ version, requirement }, position) =>
+        insertStep.run(routeId, position, version, requirement));
+      imported.push(routeId);
+      existing.set(routeId, { title, active: Number(item.active ?? true), revision: 1 });
+    }
+    return { imported, skipped };
   });
 }
 
@@ -1228,18 +1376,19 @@ function checkUnlocked(db, version, lessons, ids) {
   }
 }
 
-export function codeSnapshot(db, version, question, stamp, revision) {
+export function codeSnapshot(db, version, question, stamp, revision, requireCases = true) {
   const { lessons, published } = versionFor(db, version);
   if (stamp !== published) throw new Problem(410, '课程版本已变化，请重新打开');
   const lesson = lessons.find(item => item.exercise?.id === question);
   if (!lesson) throw new Problem(404, '题目不属于此课程版本');
   checkUnlocked(db, version, lessons, [lesson.id]);
   const { type, language, cases } = lesson.exercise;
-  if (type !== 'code' || language !== 'c' || !cases) throw new Problem(400, '此题不支持隔离运行');
+  if (type !== 'code') throw new Problem(400, '此题不支持隔离运行');
+  if (requireCases && !cases) throw new Problem(400, '此题没有配置判题用例');
   const draft = readState(db, version, `drafts/${question}`);
   if (draft.revision !== revision) throw new Problem(409, '草稿已变化，请核对后重试');
-  if (!draft.value?.trim()) throw new Problem(400, '请先保存非空的 C 代码');
-  return { code: draft.value, cases };
+  if (!draft.value?.trim()) throw new Problem(400, '请先保存非空代码');
+  return { code: draft.value, language, cases };
 }
 
 export function validateStudyValue(lessons, resource, value) {

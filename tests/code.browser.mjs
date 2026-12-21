@@ -32,6 +32,29 @@ export async function checkCode(context, page, capture) {
     await open(version);
     assert.equal(await editor.inputValue(), '');
     assert.equal(await page.locator('#submit-answer, .assessment, .feedback, .history').count(), 0);
+    assert.equal(await page.locator('#code-lines [data-line]').count(), 1);
+    await editor.fill('if (ready) {');
+    await editor.press('End');
+    await editor.press('Enter');
+    assert.equal(await editor.inputValue(), 'if (ready) {\n    ');
+    assert.equal(await page.locator('#code-lines [data-line]').count(), 2);
+    await editor.fill('alpha\nbeta\nalpha');
+    await click('#code-search');
+    await page.locator('#code-search-input').fill('alpha');
+    await page.locator('#code-search-input').press('Enter');
+    assert.equal(await editor.evaluate(element => element.value.slice(element.selectionStart, element.selectionEnd)), 'alpha');
+    await click('#code-replace');
+    await page.locator('#code-replace-input').fill('gamma');
+    await click('#code-replace-all');
+    assert.equal(await editor.inputValue(), 'gamma\nbeta\ngamma');
+    await page.locator('#code-search-close').click();
+    await page.locator('#code-font-size').selectOption('18');
+    assert.equal(await page.locator('.code-editor').evaluate(element => getComputedStyle(element).getPropertyValue('--code-font-size')), '18px');
+    await page.locator('#code-fullscreen').click();
+    assert(await page.locator('.code-editor').evaluate(element =>
+      element.classList.contains('is-fullscreen') || document.fullscreenElement === element));
+    await page.locator('#code-fullscreen').click();
+    await editor.fill('');
     const tabSample = 'if (a) {\nreturn 1;\n}';
     await editor.fill(tabSample);
     await editor.evaluate(element => element.setSelectionRange(9, 9));
@@ -200,7 +223,7 @@ export async function checkCode(context, page, capture) {
     assert.equal(await page.locator('.code-environment code').textContent(), 'main.cpp');
     assert(await page.getByRole('link', { name: 'Dev-C++' }).isVisible());
     assert.equal(await page.locator('.code-environment a[href*="docker.com"]').count(), 0);
-    await wait('.code-environment details', '不会开启运行');
+    await wait('.code-environment details', 'Windows x64 便携版');
     await click('.chapters [data-index="1"]');
     const python = page.getByRole('textbox', { name: 'Python 代码' });
     const pythonDraft = 'def larger(a, b):\n    return max(a, b)';

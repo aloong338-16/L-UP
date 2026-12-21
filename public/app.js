@@ -4,7 +4,9 @@ import { codeDraftError, codeLanguages, codeLimit } from './code-draft.js';
 import { renderRoutes } from './routes.js';
 import { blocked, renderAI, explainLesson } from './ai.js';
 import { renderGeneration } from './generation.js';
-import { openPackExport, openPackImport } from './transfer.js';
+import {
+  exportLearningRecords, openLearningRecordsImport, openPackExport, openPackImport
+} from './transfer.js';
 import { renderPdfFigure, renderPdfSources } from './pdf-course.js';
 import { renderWeb } from './web.js';
 import { renderWebSources, webCitations, webCitedText } from './web-course.js';
@@ -22,6 +24,7 @@ let courses = [];
 let view = 'home';
 let routeId;
 let session;
+let playgroundState;
 let organizeData;
 let reviewData;
 let switching = false;
@@ -40,6 +43,7 @@ function renderHeader() {
       <button data-go="home" class="${view === 'home' ? 'active' : ''}">${icon('house')}学习首页</button>
       <button data-go="library" class="${view === 'library' || view === 'generate' || (session && !routeId) ? 'active' : ''}">${icon('library-big')}课程库</button>
       ${demo ? '' : `<button data-go="routes/${routeId ?? ''}" class="${view === 'routes' || routeId ? 'active' : ''}">${icon('route')}学习路线</button>`}
+      ${demo ? '' : `<button data-go="practice/" class="${view === 'practice' ? 'active' : ''}">${icon('terminal')}自由练习</button>`}
       ${demo ? '' : `<button data-go="organize" class="${view === 'organize' ? 'active' : ''}">${icon('notebook-tabs')}学习整理</button>`}
       ${demo ? '' : `<button data-go="review" class="${view === 'review' ? 'active' : ''}">${icon('rotate-ccw')}复习</button>`}
       ${demo ? '' : `<button data-go="ai/" class="${view === 'ai' || view === 'web-settings' ? 'active' : ''}">${icon('settings-2')}AI 设置</button>`}
@@ -57,6 +61,8 @@ function publishActions() {
     <button class="secondary" data-go="generate/">${icon('sparkles')}AI 建课</button>
     <button class="secondary" data-publish="import">${icon('file-up')}导入 JSON</button>
     <button class="secondary" data-pack-import>${icon('package-open')}导入离线包</button>
+    <button class="secondary" data-records-import>${icon('file-up')}导入学习记录</button>
+    <button class="secondary" data-records-export>${icon('download')}导出学习记录</button>
     <button class="primary" data-publish="manual">${icon('plus')}新建课程</button>
   </div>`;
 }
@@ -79,7 +85,7 @@ function emptyLibrary() {
 function card(course) {
   const { id, progress, total, title, symbol, category, drafts } = course;
   const count = progress?.read.length ?? 0;
-  const source = { manual: '手动创建', json: 'JSON 导入', ai: 'AI 生成',
+  const source = { manual: '手动创建', json: 'JSON 导入', ai: 'AI 生成', builtin: '内置课程',
     pack: '离线包导入', 'pack-ai': '离线包导入 · AI 生成' }[course.source] ?? '本地课程';
   const detail = view === 'library' ? `${source} · 课程 ${escape(course.course)} · ` : '';
   const status = progress?.completed ? '阅读已完成' : progress ? `已读 ${count} / ${total} 节` : '未开始';
@@ -355,6 +361,43 @@ function grading(exercise, choice, history) {
   </div>` : ''}`;
 }
 
+function renderCodeEditor(label, description = '') {
+  return `<div class="code-editor">
+        <div class="caption code-toolbar">
+          <label for="code">${icon('code-xml')}${label} 代码</label>
+          <div class="code-tools">
+            <button type="button" id="code-search" title="查找（Ctrl/Cmd+F）" aria-label="查找代码">${icon('search')}</button>
+            <button type="button" id="code-replace" title="查找并替换（Ctrl/Cmd+H）" aria-label="查找并替换代码">${icon('replace')}</button>
+            <select id="code-font-size" title="代码字号" aria-label="代码字号">
+              ${[13, 14, 16, 18, 20].map(size => `<option value="${size}">${size}px</option>`).join('')}
+            </select>
+            <button type="button" id="code-fullscreen" title="全屏编辑" aria-label="全屏编辑">${icon('maximize-2')}</button>
+            <span id="code-size"></span>
+          </div>
+        </div>
+        <div id="code-search-panel" class="code-search-panel" hidden>
+          <input id="code-search-input" type="search" placeholder="查找" aria-label="查找内容" autocomplete="off">
+          <input id="code-replace-input" type="text" placeholder="替换为" aria-label="替换内容" autocomplete="off" hidden>
+          <button type="button" id="code-search-next" title="查找下一个" aria-label="查找下一个">${icon('arrow-down')}</button>
+          <button type="button" id="code-replace-one" title="替换当前匹配" aria-label="替换当前匹配" hidden>${icon('replace')}</button>
+          <button type="button" id="code-replace-all" title="全部替换" aria-label="全部替换" hidden>${icon('replace-all')}</button>
+          <button type="button" id="code-search-close" title="关闭查找" aria-label="关闭查找">${icon('x')}</button>
+        </div>
+        <div class="code-surface">
+          <div id="code-lines" class="code-lines" aria-hidden="true"></div>
+          <textarea id="code" rows="10" wrap="off" spellcheck="false" autocomplete="off"
+            autocorrect="off" autocapitalize="off" ${description}></textarea>
+        </div>
+      </div>`;
+}
+
+function renderCodeInput() {
+  return `<div class="code-input">
+    <label for="code-input">标准输入（可选）</label>
+    <textarea id="code-input" rows="3" spellcheck="false" autocapitalize="off"></textarea>
+  </div>`;
+}
+
 function renderExercise(exercise, refs) {
   if (!exercise) return '';
   const value = session.drafts[exercise.id].value;
@@ -377,26 +420,25 @@ function renderExercise(exercise, refs) {
   }
   if (exercise.type === 'code') {
     const { label, filename } = codeLanguages[exercise.language];
-    const runnable = Boolean(session.codeAvailable && exercise.samples?.length);
+    const runnable = session.codeLanguages?.includes(exercise.language);
+    const samples = runnable && exercise.samples?.length;
     return `<section data-point="exercise">
       <h3>编程练习 <small id="draft">${value ? '草稿 · 未提交' : '仅保存草稿'}</small></h3>
       ${anchorTools('exercise')}
       <p id="code-prompt">${escape(exercise.prompt)}</p>
-      <div class="code-editor">
-        <div class="caption"><label for="code">${icon('code-xml')}${label} 代码</label><span id="code-size"></span></div>
-        <textarea id="code" rows="10" wrap="off" spellcheck="false" autocomplete="off"
-          autocorrect="off" autocapitalize="off" aria-describedby="code-prompt"></textarea>
-      </div>
-      ${runnable ? `<div class="code-actions">
-        <select id="code-sample" aria-label="公开样例">
+      ${renderCodeEditor(label, 'aria-describedby="code-prompt"')}
+      ${runnable ? `${exercise.language === 'python' ? '<small>MicroPython</small>' : ''}${renderCodeInput()}
+      <div class="code-actions">
+        <button class="${samples ? 'secondary' : 'primary'}" id="code-custom-run">${icon('play')}${exercise.language === 'python' ? '运行' : '编译运行'}</button>
+        ${samples ? `<select id="code-sample" aria-label="公开样例">
           ${exercise.samples.map((_, i) => `<option value="${i}">公开样例 ${i + 1}</option>`).join('')}
         </select>
         <button class="code-sample-run" id="code-run">${icon('play')}运行样例</button>
-        <button class="primary" id="code-judge">${icon('list-checks')}判题</button>
+        <button class="primary" id="code-judge">${icon('list-checks')}判题</button>` : ''}
       </div>
-      <div id="sample-spec" class="code-sample-spec"></div>
+      ${samples ? '<div id="sample-spec" class="code-sample-spec"></div>' : ''}
       <div id="code-result" aria-live="polite"></div>` : `<div class="code-environment">
-        <small>${exercise.samples ? '隔离运行不可用' : '隔离运行未启用'}</small>
+        <small>${demo || exercise.language !== 'c' ? '隔离运行未启用' : 'C 隔离运行器不可用'}</small>
         <details>
           <summary>环境安装指南</summary>
           <p><strong>编辑器</strong>：已有编辑器无需再装。也可按系统下载并安装
@@ -405,7 +447,8 @@ function renderExercise(exercise, refs) {
             <a href="https://cursor.com/download" target="_blank" rel="noreferrer">Cursor</a>${exercise.language === 'python' ? '。' : `；
             Windows 的 C/C++ 练习也可用 <a href="https://github.com/Embarcadero/Dev-Cpp/releases" target="_blank" rel="noreferrer">Dev-C++</a>。`}
             可将草稿复制到 <code>${filename}</code> 编辑，再粘贴回来。</p>
-          <p><strong>网页运行</strong>：目前尚未开放，安装编辑器或编译器不会开启运行。</p>
+          <p><strong>网页运行</strong>：${!demo && exercise.language !== 'python' ?
+            '需要包含隔离运行器的 Windows x64 便携版。' : '此练习仅保存草稿，安装编辑器或编译器不会开启运行。'}</p>
         </details>
       </div>`}
     </section>`;
@@ -431,44 +474,58 @@ const codeLimits = {
 const codeText = value => value === '' ? '<span class="code-empty">（空）</span>' : escape(value);
 
 function updateCodeControls() {
+  const box = page.querySelector('#code-result');
+  if (!box || !session) return;
   const select = page.querySelector('#code-sample');
-  if (!select) return;
+  const input = page.querySelector('#code-input').value;
   const s = session;
   const q = s.current.exercise;
   const state = s.codeAction;
   const here = state?.question === q.id;
-  const blocked = state?.pending || !s.drafts[q.id].value?.trim();
-  select.disabled = Boolean(here && state.pending);
-  page.querySelector('#code-run').disabled = Boolean(blocked);
-  page.querySelector('#code-judge').disabled = Boolean(blocked);
-  const sample = q.samples[Number(select.value)];
-  page.querySelector('#sample-spec').innerHTML = `<div><small>样例输入</small><pre>${codeText(sample.input)}</pre></div>
-    <div><small>预期输出</small><pre>${codeText(sample.output)}</pre></div>`;
+  const blocked = Boolean(state?.pending || !s.drafts[q.id].value?.trim());
+  page.querySelector('#code-custom-run').disabled = blocked;
+  if (select) {
+    select.disabled = Boolean(here && state.pending);
+    page.querySelector('#code-run').disabled = blocked;
+    page.querySelector('#code-judge').disabled = blocked;
+    const sample = q.samples[Number(select.value)];
+    page.querySelector('#sample-spec').innerHTML = `<div><small>样例输入</small><pre>${codeText(sample.input)}</pre></div>
+      <div><small>预期输出</small><pre>${codeText(sample.output)}</pre></div>`;
+  }
   const result = here && (state.pending || state.value === s.drafts[q.id].value) &&
-    (state.mode === 'judge' || state.sample === Number(select.value)) ? state.result : null;
-  const box = page.querySelector('#code-result');
-  box.innerHTML = !result ? '' :
+    (state.mode === 'sample' ? state.sample === Number(select?.value) :
+      state.mode !== 'run' || state.input === input) ? state.result : null;
+  box.innerHTML = renderCodeResult(result);
+  if (result && state.mode !== 'run') {
+    const feedback = feedbackAction(q, 'code', state);
+    if (feedback) box.insertAdjacentHTML('beforeend', `<div class="ai-feedback-row">${feedback}</div>`);
+  }
+}
+
+function renderCodeResult(result) {
+  if (!result) return '';
+  const label = result.kind === 'sample' ? '样例输出' : '标准输出';
+  return (
     result.kind === 'pending' ? '<strong>正在运行…</strong>' :
     result.kind === 'error' ? `<strong>${escape(result.message)}</strong>` :
-    result.kind === 'compile-error' ? `<strong>编译错误</strong><pre>${codeText(result.diagnostics)}</pre>
-      <div class="ai-feedback-row">${feedbackAction(q, 'code', state)}</div>` :
-    result.kind === 'compile-limit' ? `<strong>编译未完成：${escape(codeLimits[result.reason])}</strong>
-      <div class="ai-feedback-row">${feedbackAction(q, 'code', state)}</div>` :
-    result.kind === 'judge' ? `<strong>判题结果：${result.passed ? '通过' : '未通过'}</strong>
-      <div class="ai-feedback-row">${feedbackAction(q, 'code', state)}</div>` :
-    result.reason ? `<strong>样例运行失败：${escape(codeLimits[result.reason])}</strong>` :
-    `<strong>样例输出${result.exitCode === 0 ? '' : `（退出码 ${escape(result.exitCode)}）`}</strong><pre>${codeText(result.stdout)}</pre>
-      ${result.stderr ? `<small>标准错误</small><pre>${codeText(result.stderr)}</pre>` : ''}
-      <div class="ai-feedback-row">${feedbackAction(q, 'code', state)}</div>`;
+    result.kind === 'compile-error' ? `<strong>编译错误</strong><pre>${codeText(result.diagnostics)}</pre>` :
+    result.kind === 'compile-limit' ? `<strong>编译未完成：${escape(codeLimits[result.reason])}</strong>` :
+    result.kind === 'judge' ? `<strong>判题结果：${result.passed ? '通过' : '未通过'}</strong>` :
+    result.reason ? `<strong>${result.kind === 'sample' ? '样例运行失败' : '运行失败'}：${escape(codeLimits[result.reason])}</strong>` :
+    `<strong>${label}${result.kind === 'run' || result.exitCode !== 0 ? `（退出码 ${escape(result.exitCode)}）` : ''}</strong>
+      <pre>${codeText(result.stdout)}</pre>${result.stderr ? `<small>标准错误</small><pre>${codeText(result.stderr)}</pre>` : ''}`
+  );
 }
 
 async function runCode(mode) {
   const s = session;
   const question = s.current.exercise;
   const draft = s.drafts[question.id];
-  if (!s.codeAvailable || !question.samples || s.codeAction?.pending || !draft.value?.trim()) return;
-  const sample = Number(page.querySelector('#code-sample').value);
-  const state = { question: question.id, mode, sample, pending: true, result: { kind: 'pending' } };
+  if (!s.codeLanguages?.includes(question.language) || (mode !== 'run' && !question.samples) ||
+      s.codeAction?.pending || !draft.value?.trim()) return;
+  const sample = Number(page.querySelector('#code-sample')?.value);
+  const input = page.querySelector('#code-input').value;
+  const state = { question: question.id, mode, sample, input, pending: true, result: { kind: 'pending' } };
   s.codeAction = state;
   updateCodeControls();
   try {
@@ -477,7 +534,8 @@ async function runCode(mode) {
       return;
     }
     state.value = draft.value;
-    const body = { published: s.published, revision: draft.revision, ...(mode === 'sample' && { sample }) };
+    const body = { published: s.published, revision: draft.revision,
+      ...(mode === 'sample' && { sample }), ...(mode === 'run' && { input }) };
     state.result = await request(`${s.url}code/${question.id}/${mode}`, body, 'POST', 35000);
     if (mode === 'judge' && s.ai?.review && session === s) {
       await requestFeedback(question, { revision: draft.revision },
@@ -492,11 +550,242 @@ async function runCode(mode) {
   }
 }
 
+const playgroundExamples = {
+  c: '#include <stdio.h>\n\nint main(void) {\n    puts("Hello, C!");\n    return 0;\n}\n',
+  cpp: '#include <iostream>\n\nint main() {\n    std::cout << "Hello, C++!\\n";\n}\n',
+  python: 'print("Hello, Python!")\n'
+};
+
+function renderPlayground({ languages }, language = 'c') {
+  document.title = 'L-UP · 自由练习';
+  const available = languages.includes(language);
+  playgroundState = { available, languages, language, pending: false, result: null };
+  page.innerHTML = `<section class="playground">
+    <div class="heading"><h1>自由练习</h1><button class="secondary" id="playground-save" title="保存到此浏览器">${icon('save')}保存草稿</button></div>
+    <div class="code-actions"><label>编程语言 <select id="playground-language">
+      ${Object.keys(playgroundExamples).map(id => `<option value="${id}" ${id === language ? 'selected' : ''}>${id === 'python' ? 'Python (MicroPython)' : codeLanguages[id].label}</option>`).join('')}
+    </select></label></div>
+    ${available ? '' : '<div class="notice" role="status">隔离运行器不可用。请使用包含运行器的 Windows x64 便携版。</div>'}
+    ${renderCodeEditor(codeLanguages[language].label)}
+    ${renderCodeInput()}
+    <div class="code-actions">
+      <button class="primary" id="playground-run">${icon('play')}${language === 'python' ? '运行' : '编译运行'}</button>
+      <small id="playground-save-status" role="status"></small>
+    </div>
+    <div id="code-result" aria-live="polite"></div>
+  </section>`;
+  prepareCodeEditor(localStorage.getItem(`lup-playground-${language}`) ?? playgroundExamples[language]);
+  lucide.createIcons();
+  updatePlayground();
+}
+
+function savePlayground(notify = false) {
+  const status = page.querySelector('#playground-save-status');
+  const value = codeEditor().value;
+  const error = codeDraftError(value);
+  if (error) {
+    status.textContent = error;
+    return;
+  }
+  try {
+    localStorage.setItem(`lup-playground-${playgroundState.language}`, value);
+    status.textContent = notify ? '草稿已保存到此浏览器' : '';
+  } catch {
+    status.textContent = '未能保存到此浏览器';
+  }
+}
+
+function updatePlayground() {
+  const { available, pending, result } = playgroundState;
+  page.querySelector('#playground-run').disabled = !available || pending || !codeEditor().value.trim();
+  page.querySelector('#playground-language').disabled = pending;
+  page.querySelector('#code-result').innerHTML = renderCodeResult(result);
+}
+
+async function runPlayground() {
+  const state = playgroundState;
+  const source = codeEditor().value;
+  const input = page.querySelector('#code-input').value;
+  if (!state.available || state.pending || !source.trim()) return;
+  state.pending = true;
+  state.result = { kind: 'pending' };
+  updatePlayground();
+  let result;
+  try {
+    result = await request('/api/code/playground', { language: state.language, code: source, input }, 'POST', 35000);
+  } catch (error) {
+    result = { kind: 'error', message: error.status ? error.message : '无法取得运行结果，请重试' };
+  } finally {
+    state.pending = false;
+    if (view === 'practice' && playgroundState === state) {
+      state.result = codeEditor().value === source && page.querySelector('#code-input').value === input ? result : null;
+      updatePlayground();
+    }
+  }
+}
+
+function prepareCodeEditor(value) {
+  // Set the value as plain text, preserving leading newlines and literal closing tags.
+  codeEditor().value = value;
+  updateCodeSize(value);
+  updateCodeLines(value);
+  applyCodeFontSize(localStorage.getItem('code-font-size') ?? 16);
+}
+
 function updateCodeSize(value) {
   const size = page.querySelector('#code-size');
+  if (!size) return;
   const length = [...value].length;
   size.textContent = `${length} / ${codeLimit}`;
   size.classList.toggle('over-limit', length > codeLimit);
+}
+
+function codeEditor() {
+  return page.querySelector('#code');
+}
+
+function updateCodeLines(value = codeEditor()?.value ?? '') {
+  const editor = codeEditor();
+  const gutter = page.querySelector('#code-lines');
+  if (!editor || !gutter) return;
+  const count = Math.max(1, value.split('\n').length);
+  gutter.innerHTML = Array.from({ length: count }, (_, index) =>
+    `<span data-line="${index + 1}">${index + 1}</span>`).join('');
+  const line = value.slice(0, editor.selectionStart).split('\n').length;
+  gutter.querySelector(`[data-line="${line}"]`)?.classList.add('active');
+  gutter.scrollTop = editor.scrollTop;
+}
+
+function syncCodeEditorView() {
+  const editor = codeEditor();
+  const gutter = page.querySelector('#code-lines');
+  if (!editor || !gutter) return;
+  gutter.scrollTop = editor.scrollTop;
+  updateCodeLines(editor.value);
+}
+
+function applyCodeFontSize(value) {
+  const editor = page.querySelector('.code-editor');
+  if (!editor) return;
+  const size = Math.min(20, Math.max(13, Number(value) || 16));
+  editor.style.setProperty('--code-font-size', `${size}px`);
+  const select = page.querySelector('#code-font-size');
+  if (select) select.value = String(size);
+  localStorage.setItem('code-font-size', String(size));
+}
+
+function updateCodeSearchMode(replace = false) {
+  const panel = page.querySelector('#code-search-panel');
+  if (!panel) return;
+  panel.hidden = false;
+  const replaceInput = page.querySelector('#code-replace-input');
+  const one = page.querySelector('#code-replace-one');
+  const all = page.querySelector('#code-replace-all');
+  if (replaceInput) replaceInput.hidden = !replace;
+  if (one) one.hidden = !replace;
+  if (all) all.hidden = !replace;
+  page.querySelector('#code-search-input')?.focus();
+}
+
+function closeCodeSearch() {
+  const panel = page.querySelector('#code-search-panel');
+  if (panel) panel.hidden = true;
+  codeEditor()?.focus();
+}
+
+function findCodeMatch() {
+  const editor = codeEditor();
+  const input = page.querySelector('#code-search-input');
+  if (!editor || !input || !input.value) return false;
+  const term = input.value;
+  const start = editor.selectionEnd;
+  let index = editor.value.indexOf(term, start);
+  if (index < 0) index = editor.value.indexOf(term, 0);
+  if (index < 0) return false;
+  editor.focus();
+  editor.setSelectionRange(index, index + term.length);
+  updateCodeLines(editor.value);
+  return true;
+}
+
+function replaceCodeMatch(all = false) {
+  const editor = codeEditor();
+  const search = page.querySelector('#code-search-input')?.value ?? '';
+  const replacement = page.querySelector('#code-replace-input')?.value ?? '';
+  if (!editor || !search) return;
+  if (all) {
+    if (!editor.value.includes(search)) return;
+    editor.value = editor.value.split(search).join(replacement);
+    editor.dispatchEvent(new Event('input', { bubbles: true }));
+    return;
+  }
+  const selected = editor.value.slice(editor.selectionStart, editor.selectionEnd);
+  if (selected !== search) {
+    findCodeMatch();
+    return;
+  }
+  const start = editor.selectionStart;
+  editor.setRangeText(replacement, start, editor.selectionEnd, 'end');
+  editor.dispatchEvent(new Event('input', { bubbles: true }));
+}
+
+async function toggleCodeFullscreen() {
+  const editor = page.querySelector('.code-editor');
+  if (!editor) return;
+  try {
+    if (document.fullscreenElement === editor) await document.exitFullscreen();
+    else if (editor.requestFullscreen) await editor.requestFullscreen();
+    else editor.classList.toggle('is-fullscreen');
+  } catch {
+    editor.classList.toggle('is-fullscreen');
+  }
+  updateCodeFullscreenButton();
+}
+
+function updateCodeFullscreenButton() {
+  const button = page.querySelector('#code-fullscreen');
+  if (!button) return;
+  const active = document.fullscreenElement === page.querySelector('.code-editor') ||
+    page.querySelector('.code-editor')?.classList.contains('is-fullscreen');
+  button.title = active ? '退出全屏' : '全屏编辑';
+  button.setAttribute('aria-label', button.title);
+  button.innerHTML = icon(active ? 'minimize-2' : 'maximize-2');
+  lucide.createIcons({ attrs: { 'aria-hidden': 'true' } });
+}
+
+function codeShortcut(event) {
+  const editor = event.target?.id === 'code' ? event.target : null;
+  const command = event.ctrlKey || event.metaKey;
+  if (!command) return false;
+  const key = event.key.toLowerCase();
+  if (key === 's' && editor) {
+    event.preventDefault();
+    if (view === 'practice') savePlayground(true);
+    else if (session?.error) showFailure(session);
+    else if (session) flush(session);
+    return true;
+  }
+  if (key === 'enter' && editor) {
+    event.preventDefault();
+    if (view === 'practice') {
+      if (!event.shiftKey) runPlayground();
+    } else if (session) {
+      if (event.shiftKey) runCode('judge');
+      else runCode(page.querySelector('#code-sample') ? 'sample' : 'run');
+    }
+    return true;
+  }
+  if (key === 'f' && editor) {
+    event.preventDefault();
+    updateCodeSearchMode(false);
+    return true;
+  }
+  if (key === 'h' && editor) {
+    event.preventDefault();
+    updateCodeSearchMode(true);
+    return true;
+  }
+  return false;
 }
 
 const pointNames = { text: '正文', example: '示例', exercise: '练习' };
@@ -969,10 +1258,9 @@ function renderStudy() {
     </article>
   </div>`;
   if (exercise?.type === 'code') {
-    const editor = page.querySelector('#code');
-    // Assign as text, including any leading newline or literal closing tag.
-    editor.value = drafts[exercise.id].value ?? '';
-    updateCodeSize(editor.value);
+    prepareCodeEditor(drafts[exercise.id].value ?? '');
+    const input = page.querySelector('#code-input');
+    if (input) input.value = session.codeInputs?.get(exercise.id) ?? '';
     if (session.codeAction?.question === exercise.id && session.codeAction.mode === 'sample' && page.querySelector('#code-sample'))
       page.querySelector('#code-sample').value = String(session.codeAction.sample);
     updateCodeControls();
@@ -1192,6 +1480,7 @@ async function navigate(target, nextDemo = demo, notice = '', makeup = false, an
     }
     const ai = generation || (!nextDemo && target === 'ai/') ? await request('/api/ai') : null;
     const web = !nextDemo && ['web/', 'web/settings'].includes(target) ? await request('/api/web') : null;
+    const practice = !nextDemo && target === 'practice/' ? await request('/api/code/status') : null;
     const organizePage = !nextDemo && target === 'organize' ? await request('/api/organize') : null;
     const reviewPage = !nextDemo && target === 'review' ? await request('/api/review/due') : null;
     const jobWeb = jobs && jobs.some(item => item.id === generation[1] && item.web && !item.version && !item.busy) ?
@@ -1206,7 +1495,7 @@ async function navigate(target, nextDemo = demo, notice = '', makeup = false, an
     demo = nextDemo;
     courses = nextCourses;
     routeId = catalog ? (catalog.routes.find(r => r.id === path[1]) ?? catalog.routes[0])?.id : path?.[1];
-    view = course ? 'study' : catalog ? 'routes' : generation ? 'generate' : ai ? 'ai' :
+    view = course ? 'study' : catalog ? 'routes' : generation ? 'generate' : ai ? 'ai' : practice ? 'practice' :
       web ? (target === 'web/settings' ? 'web-settings' : 'web') :
         organizePage ? 'organize' : reviewPage ? 'review' : target === 'library' ? 'library' : 'home';
     session = course ? newSession(course.id, data) : null;
@@ -1234,6 +1523,7 @@ async function navigate(target, nextDemo = demo, notice = '', makeup = false, an
     else if (generation) renderGeneration(page, jobs, generation[1], ai, navigate, notice, jobWeb);
     else if (ai) renderAI(page, ai);
     else if (web) renderWeb(page, web, view === 'web-settings', notice);
+    else if (practice) renderPlayground(practice);
     else if (organizePage) renderOrganize(organizePage);
     else if (reviewPage) renderReview(reviewPage);
     else renderLibrary(notice);
@@ -1250,13 +1540,14 @@ async function navigate(target, nextDemo = demo, notice = '', makeup = false, an
     // A shorter layout can clamp the restored offset. Opening it is not a new edit.
     if (session) session.restoredOffset = Math.round(scrollY);
     if (makeup) page.querySelector('[data-point=exercise]')?.scrollIntoView({ block: 'center' });
-    const hash = catalog ? `routes/${routeId ?? ''}` : path || ai || web ? target : `${demo ? 'demo/' : ''}${course?.id ?? view}`;
+    const hash = catalog ? `routes/${routeId ?? ''}` : path || ai || web || practice ? target : `${demo ? 'demo/' : ''}${course?.id ?? view}`;
     history.replaceState(null, '', `#${hash}`);
     if (generation) return { jobs, ai };
   } catch (error) {
     retry = () => navigate(target, nextDemo, notice, makeup, anchor);
     alertBox.innerHTML = [403, 404, 409].includes(error.status) && target.startsWith('routes/') ?
       `${escape(error.message)}<button data-go="routes/">查看路线</button>` :
+      target === 'ai/' ? '暂时无法打开 AI 设置，请检查本地服务。<button id="retry">重试</button>' :
       '暂时无法打开学习库，请检查本地服务。<button id="retry">重试</button>';
     alertBox.hidden = false;
   } finally {
@@ -1369,6 +1660,15 @@ document.addEventListener('click', event => {
   else if (!demo && button.hasAttribute('data-pack-import')) {
     openPackImport(notice => navigate('library', false, notice));
   }
+  else if (!demo && button.hasAttribute('data-records-export')) {
+    exportLearningRecords(button).catch(error => {
+      alertBox.textContent = error.status ? error.message : '学习记录暂时无法导出，请重试。';
+      alertBox.hidden = false;
+    });
+  }
+  else if (!demo && button.hasAttribute('data-records-import')) {
+    openLearningRecordsImport(notice => navigate('library', false, notice));
+  }
   else if (publish) openPublisher(publish === 'import', notice => navigate('library', false, notice));
   else if (resolve) resolveError(resolve);
   else if (go === 'demo' || go === 'exit') navigate('home', go === 'demo');
@@ -1392,6 +1692,16 @@ document.addEventListener('click', event => {
     lucide.createIcons();
   }
   else if (button.id === 'submit-answer') submitAnswer();
+  else if (button.id === 'code-search') updateCodeSearchMode(false);
+  else if (button.id === 'code-replace') updateCodeSearchMode(true);
+  else if (button.id === 'code-search-next') findCodeMatch();
+  else if (button.id === 'code-replace-one') replaceCodeMatch(false);
+  else if (button.id === 'code-replace-all') replaceCodeMatch(true);
+  else if (button.id === 'code-search-close') closeCodeSearch();
+  else if (button.id === 'code-fullscreen') toggleCodeFullscreen();
+  else if (button.id === 'code-custom-run') runCode('run');
+  else if (button.id === 'playground-run') runPlayground();
+  else if (button.id === 'playground-save') savePlayground(true);
   else if (button.id === 'code-run' || button.id === 'code-judge') runCode(button.id === 'code-run' ? 'sample' : 'judge');
   else if (button.id === 'explain') explainLesson(session.current.text, navigate);
   else if (button.id === 'save') {
@@ -1429,14 +1739,36 @@ function editDraft(value) {
 }
 
 function editCodeIndent(event) {
-  if (event.target.id !== 'code' || switching || event.key !== 'Tab') return;
+  if (event.target.id !== 'code' || switching) return;
+  if (codeShortcut(event)) return;
+  if (!['Tab', 'Enter'].includes(event.key)) return;
   event.preventDefault();
   const editor = event.target;
   const { value } = editor;
   const start = editor.selectionStart;
   const end = editor.selectionEnd;
   const indent = '    ';
-  if (start === end) {
+  if (event.key === 'Enter' && start === end) {
+    const lineStart = value.lastIndexOf('\n', start - 1) + 1;
+    const currentLine = value.slice(lineStart, start);
+    const prefix = currentLine.match(/^[\t ]*/)?.[0] ?? '';
+    const trimmed = currentLine.trimEnd();
+    const extra = /[{([]$/.test(trimmed) ? indent : '';
+    const close = /^\s*[})\]]/.test(value.slice(start));
+    const nextIndent = close && extra ? prefix : prefix + extra;
+    event.preventDefault();
+    editor.setRangeText(`\n${nextIndent}`, start, end, 'end');
+    editor.dispatchEvent(new Event('input', { bubbles: true }));
+    return;
+  }
+  if (event.key === 'Enter') {
+    const lineStart = value.lastIndexOf('\n', start - 1) + 1;
+    const prefix = value.slice(lineStart, start).match(/^[\t ]*/)?.[0] ?? '';
+    editor.setRangeText(`\n${prefix}`, start, end, 'end');
+    editor.dispatchEvent(new Event('input', { bubbles: true }));
+    return;
+  }
+  if (event.key === 'Tab' && start === end) {
     if (!event.shiftKey) {
       editor.setRangeText(indent, start, end, 'end');
     } else {
@@ -1460,6 +1792,20 @@ function editCodeIndent(event) {
 }
 
 page.addEventListener('keydown', editCodeIndent);
+page.addEventListener('keydown', event => {
+  if (event.target.id === 'code') {
+    if (event.key === 'Escape' && !page.querySelector('#code-search-panel')?.hidden) closeCodeSearch();
+    return;
+  }
+  if (event.target.id === 'code-search-input' && event.key === 'Enter') {
+    event.preventDefault();
+    findCodeMatch();
+  }
+  if (event.target.id === 'code-replace-input' && event.key === 'Enter') {
+    event.preventDefault();
+    replaceCodeMatch(false);
+  }
+});
 document.addEventListener('submit', saveNoteForm);
 const noteEditor = document.querySelector('#note-editor');
 noteEditor.addEventListener('paste', event => {
@@ -1469,18 +1815,64 @@ noteEditor.addEventListener('paste', event => {
 noteEditor.addEventListener('drop', event => event.preventDefault());
 
 page.addEventListener('input', event => {
-  if (!['code', 'open-answer'].includes(event.target.id) || switching) return;
-  if (event.target.id === 'code') updateCodeSize(event.target.value);
-  editDraft(event.target.value);
+  if (switching) return;
+  const { id, value } = event.target;
+  if (id === 'code-input') {
+    if (view === 'practice') {
+      if (!playgroundState.pending) playgroundState.result = null;
+      updatePlayground();
+    } else if (session) {
+      (session.codeInputs ??= new Map()).set(session.current.exercise.id, value);
+      updateCodeControls();
+    }
+    return;
+  }
+  if (id !== 'code' && id !== 'open-answer') return;
+  if (id === 'code') {
+    updateCodeSize(event.target.value);
+    updateCodeLines(event.target.value);
+    if (view === 'practice') {
+      savePlayground();
+      if (!playgroundState.pending) playgroundState.result = null;
+      updatePlayground();
+      return;
+    }
+  }
+  editDraft(value);
   if (!session.codeAction?.pending) session.codeAction = null;
   updateCodeControls();
 });
 
 page.addEventListener('change', event => {
+  if (event.target.id === 'playground-language') {
+    savePlayground();
+    renderPlayground(playgroundState, event.target.value);
+    page.querySelector('#playground-language').focus();
+    return;
+  }
   if (event.target.id === 'code-sample') return updateCodeControls();
+  if (event.target.id === 'code-font-size') return applyCodeFontSize(event.target.value);
   if (event.target.name !== 'answer' || switching) return;
   editDraft(Number(event.target.value));
 });
+
+page.addEventListener('keyup', event => {
+  if (event.target.id === 'code') updateCodeLines(event.target.value);
+});
+
+page.addEventListener('click', event => {
+  if (event.target.id === 'code-lines') codeEditor()?.focus();
+});
+
+page.addEventListener('scroll', event => {
+  if (event.target?.id === 'code') syncCodeEditorView();
+}, true);
+
+document.addEventListener('selectionchange', () => {
+  if (document.activeElement?.id === 'code') updateCodeLines();
+});
+
+document.addEventListener('fullscreenchange', updateCodeFullscreenButton);
 
 function trackPosition() {
   const s = session;

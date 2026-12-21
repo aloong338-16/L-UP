@@ -1,0 +1,149 @@
+{
+  "course": "embedded-c",
+  "version": "embedded-c-1",
+  "title": "嵌入式 C：面向 MCU 的编程方法",
+  "symbol": "M",
+  "category": "嵌入式核心",
+  "lessons": [
+    {
+      "id": "freestanding",
+      "title": "Hosted C 与 Freestanding C",
+      "text": "在桌面系统中，C 程序通常运行在操作系统提供的 hosted 环境中，可以使用完整的标准库、文件和进程。裸机 MCU 常是 freestanding 环境：程序从启动代码开始运行，没有操作系统为你提供 main 之前的准备，也不一定有完整的 stdio。语法仍然是 C，但启动、内存、时钟、输入输出和错误处理都需要工程自己定义。学习嵌入式 C 时要区分语言规则和平台服务，不要把 printf 能工作误认为所有目标环境都支持它。",
+      "example": "int main(void) {\n    for (;;) {\n        /* 裸机程序通常不会自然返回 */\n    }\n}",
+      "note": "无限主循环不是语法要求，而是许多固件的执行模型。真正的启动代码和中断向量会在 main 之前完成平台初始化。",
+      "exercise": {
+        "id": "freestanding-diff",
+        "prompt": "裸机 MCU 与桌面程序最大的环境差异是什么？",
+        "options": ["没有操作系统自动提供完整运行时", "不能使用任何 C 语法", "所有变量都必须是字符串"],
+        "answer": 0,
+        "explanation": "Freestanding 环境仍使用 C 语言，但启动、内存和设备服务通常需要工程自行提供。"
+      }
+    },
+    {
+      "id": "fixed-types",
+      "title": "固定宽度类型与接口边界",
+      "text": "嵌入式协议和寄存器接口需要明确的位宽。stdint.h 提供 uint8_t、uint16_t、uint32_t 等固定宽度类型，stdbool.h 提供 bool，stddef.h 提供 size_t 和 NULL。不要用 int 代表协议字段，也不要默认 long 在不同编译器上大小相同。接口还要说明单位、范围、是否允许空指针和调用者是否拥有缓冲区，避免类型虽然正确但语义仍然含糊。",
+      "example": "#include <stdint.h>\n#include <stdbool.h>\n\nbool crc16_check(const uint8_t *data, uint16_t length);",
+      "note": "固定宽度类型适合外部格式；size_t 更适合表达本机对象大小和数组下标。两者混用时要注意有符号和无符号转换。",
+      "exercise": {
+        "id": "fixed-width",
+        "prompt": "描述一个 16 位协议字段时，优先使用哪种类型？",
+        "options": ["uint16_t", "不确定宽度的 long", "void"],
+        "answer": 0,
+        "explanation": "uint16_t 明确表达字段宽度，便于跨编译器和平台保持一致。"
+      }
+    },
+    {
+      "id": "volatile",
+      "title": "const、volatile 与共享数据",
+      "text": "const 表示通过当前访问路径不修改对象，适合保护只读配置和输入缓冲区。volatile 告诉编译器每次访问都可能有外部可见变化，常用于内存映射寄存器或由中断更新的状态标志。volatile 不是锁，也不能保证多字节访问的原子性，更不能解决多个线程同时修改数据的竞态。对共享数据还要设计临界区、原子操作或消息传递。",
+      "example": "volatile uint32_t *status = (volatile uint32_t *)0x40000000u;\nuint32_t value = *status;\n\nvoid print_bytes(const uint8_t *data, size_t length);",
+      "note": "寄存器指针通常同时需要 volatile；只读硬件状态也可以使用指向 const volatile 的指针。",
+      "exercise": {
+        "id": "volatile-limit",
+        "prompt": "volatile 能否替代互斥锁？",
+        "options": ["不能", "总是可以", "只要变量是 int 就可以"],
+        "answer": 0,
+        "explanation": "volatile 只影响编译器访问优化，不提供互斥、原子性或顺序保证。"
+      }
+    },
+    {
+      "id": "registers",
+      "title": "位运算、掩码与寄存器字段",
+      "text": "硬件寄存器常把多个控制字段压缩在一个整数中。掩码用于选出字段，移位用于把逻辑值放到目标位置。修改寄存器时要区分写入整个寄存器和读改写某些位；对有读清零、写 1 清除或保留位的寄存器，盲目读改写可能造成副作用。先读芯片手册中的字段属性，再决定是否可以使用普通的 |、&、~ 操作。",
+      "example": "#define ENABLE_MASK (1u << 3)\nreg |= ENABLE_MASK;       /* 设置第 3 位 */\nreg &= ~ENABLE_MASK;      /* 清除第 3 位 */",
+      "note": "宏中的常量要加括号，表达式使用时也要注意整数提升和寄存器宽度。",
+      "exercise": {
+        "id": "set-bit",
+        "prompt": "把 reg 的第 3 位设置为 1，常见写法是？",
+        "options": ["reg |= (1u << 3)", "reg = 3", "reg &= (1u << 3)"],
+        "answer": 0,
+        "explanation": "按位或会保留其他位，同时把目标位设置为 1。"
+      }
+    },
+    {
+      "id": "interrupt-safe",
+      "title": "中断服务函数与临界区",
+      "text": "中断服务函数应短小、可预测，并尽快完成必要的硬件确认和数据转移。耗时工作可以通过设置标志、写入环形缓冲区或发送消息交给主循环或任务。中断与主程序共享数据时，要考虑访问是否原子、编译器是否能看到变化、是否需要临界区以及临界区会不会让高优先级事件延迟过久。不要在不知道平台约束时在中断中调用阻塞函数、复杂格式化输出或不可重入库函数。",
+      "example": "volatile bool rx_ready;\nvolatile uint8_t rx_byte;\n\nvoid UART_IRQHandler(void) {\n    rx_byte = UART_DATA;\n    rx_ready = true;\n}",
+      "note": "示例只表达最小事件传递。真实工程还要确认读状态寄存器、清除中断标志和共享访问的原子性。",
+      "exercise": {
+        "id": "isr-work",
+        "prompt": "中断中遇到耗时工作，通常应该怎么做？",
+        "options": ["记录事件后交给主循环或任务", "无限等待", "在中断中启动另一个阻塞程序"],
+        "answer": 0,
+        "explanation": "缩短 ISR 可以降低中断延迟和优先级反转风险。"
+      }
+    },
+    {
+      "id": "timers-timeouts",
+      "title": "定时、超时与时间单位",
+      "text": "嵌入式代码经常需要等待事件，但无限等待会让系统失去可恢复性。应明确 tick、毫秒、微秒或硬件计数值的单位，计算截止时间时处理计数器回绕。超时逻辑通常记录开始时间，然后判断经过时间是否达到阈值，而不是简单比较当前时间是否大于某个绝对值。对周期任务要区分“从现在延时”和“按固定节拍运行”。",
+      "example": "uint32_t elapsed(uint32_t now, uint32_t start) {\n    return now - start; /* 无符号回绕下仍可工作 */\n}\nif (elapsed(now, started) >= timeout_ms) {\n    return ERROR_TIMEOUT;\n}",
+      "note": "无符号整数减法的回绕行为是定义好的，但前提是实际等待时间小于计数器完整周期。",
+      "exercise": {
+        "id": "timeout",
+        "prompt": "超时判断更稳妥的思路是什么？",
+        "options": ["比较经过时间是否达到阈值", "只比较当前时间是否为偶数", "循环直到时间变成 0"],
+        "answer": 0,
+        "explanation": "用 elapsed = now - start 判断经过时间，可以正确处理常见的无符号计数器回绕。"
+      }
+    },
+    {
+      "id": "state-machine",
+      "title": "状态机与事件驱动",
+      "text": "状态机把系统行为拆成状态、事件和转移。与一大串互相嵌套的 if 相比，状态机更容易检查每个输入在每个状态下的处理。设计时先列出稳定状态，再列出事件和动作，明确非法事件、超时和恢复路径。状态机不等于必须使用复杂框架；枚举加一个处理函数就可以表达清晰的行为。协议解析、按键消抖和启动流程都适合用状态机建模。",
+      "example": "enum parser_state { WAIT_START, READ_LENGTH, READ_PAYLOAD, CHECK_CRC };\n\nenum parser_state state = WAIT_START;",
+      "note": "把状态转移画出来通常比直接写代码更容易发现遗漏的错误路径。",
+      "exercise": {
+        "id": "state-benefit",
+        "prompt": "状态机最直接的价值是什么？",
+        "options": ["明确状态、事件和转移", "自动生成硬件", "替代所有测试"],
+        "answer": 0,
+        "explanation": "状态机把时序行为结构化，便于实现、测试和排查。"
+      }
+    },
+    {
+      "id": "static-memory",
+      "title": "静态分配、内存池与所有权",
+      "text": "裸机系统常使用全局数组、静态缓冲区或固定块内存池，原因是内存占用可预测、分配时间稳定且不容易产生碎片。代价是容量固定，满载时必须返回明确错误。内存池实现通常维护空闲块链表或位图；接口应说明块大小、并发限制、释放规则和耗尽策略。即使不使用 malloc，也不能省略所有权设计。",
+      "example": "#define BLOCK_SIZE 32\n#define BLOCK_COUNT 8\nstatic uint8_t pool[BLOCK_SIZE * BLOCK_COUNT];\nstatic uint8_t used[BLOCK_COUNT];",
+      "note": "静态数组本身不会自动保证线程安全、对齐或生命周期语义，接口仍需约束调用方式。",
+      "exercise": {
+        "id": "pool-tradeoff",
+        "prompt": "固定块内存池的主要优点是什么？",
+        "options": ["占用和分配时间更可预测", "容量无限", "不需要释放"],
+        "answer": 0,
+        "explanation": "固定块池能减少堆碎片和不可预测延迟，但容量耗尽时必须处理失败。"
+      }
+    },
+    {
+      "id": "hal",
+      "title": "硬件抽象层与可测试设计",
+      "text": "把寄存器访问直接散落在业务代码中，会让代码难以迁移和测试。硬件抽象层可以提供 gpio_write、uart_read、timer_now 等稳定接口，下面由芯片适配层实现，上面由应用使用。接口要表达错误、超时和资源状态，不能只返回一个含义不明的整数。测试时可以用内存中的模拟实现替代真实硬件，从而在没有开发板时验证协议和状态机。",
+      "example": "struct uart_ops {\n    int (*write)(const uint8_t *data, size_t length);\n    int (*read)(uint8_t *data, size_t capacity, size_t *received);\n};",
+      "note": "抽象层不是为了隐藏所有细节，而是为了固定依赖方向：应用依赖接口，适配层实现接口。",
+      "exercise": {
+        "id": "hal-purpose",
+        "prompt": "硬件抽象层最重要的作用是什么？",
+        "options": ["隔离硬件差异并便于测试", "自动提高 CPU 主频", "替代所有协议"],
+        "answer": 0,
+        "explanation": "稳定接口让上层逻辑能在不同硬件或模拟环境中复用。"
+      }
+    },
+    {
+      "id": "uart-simulation",
+      "title": "综合实验：模拟 UART 接收器",
+      "text": "本实验实现一个不依赖真实串口的接收模块。输入是一串字节流，模块把字节写入环形缓冲区，再由状态机识别以 0xAA 开始、包含长度字段、负载和 CRC 的帧。要求处理短帧、长度超限、CRC 错误和连续两帧。实验重点不是记住某个芯片寄存器，而是把固定宽度类型、边界检查、状态机、错误码和测试组合起来。",
+      "example": "/* 帧格式：AA LEN PAYLOAD... CRC */\nint parser_feed(struct parser *parser, uint8_t byte);",
+      "note": "先写帧格式和状态转移，再实现代码。为每个错误路径设计至少一个测试输入。",
+      "exercise": {
+        "id": "uart-experiment",
+        "prompt": "模拟协议解析器首先应该拒绝哪类输入？",
+        "options": ["长度超过缓冲区容量的帧", "所有长度为 0 的合法心跳", "已经通过 CRC 的帧"],
+        "answer": 0,
+        "explanation": "长度边界是避免缓冲区溢出的第一道防线，必须在写入前检查。"
+      }
+    }
+  ]
+}

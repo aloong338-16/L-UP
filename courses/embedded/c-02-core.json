@@ -1,0 +1,149 @@
+{
+  "course": "embedded-c-core",
+  "version": "embedded-c-core-1",
+  "title": "C 语言核心：指针、内存与数据结构",
+  "symbol": "C",
+  "category": "嵌入式基础",
+  "lessons": [
+    {
+      "id": "objects-addresses",
+      "title": "对象、地址、指针与解引用",
+      "text": "C 程序操作的是对象。对象可以是整数、数组、结构体，也可以是一块动态分配的内存。每个对象在某个时刻都有一个地址，指针变量保存的就是地址值。声明 int *p 表示 p 能保存 int 对象的地址；*p 表示访问 p 指向的对象。声明指针不会自动创建它指向的对象，未初始化指针不能解引用。嵌入式代码中，指针既用于传递缓冲区，也用于访问内存映射寄存器，因此必须先确认指针的来源、有效期和对齐要求。",
+      "example": "int value = 42;\nint *p = &value;\n*p = 43;\n/* value 现在是 43 */",
+      "note": "取地址运算符 & 得到对象地址，解引用运算符 * 访问该地址中的对象。p 本身是一个指针对象，value 是一个 int 对象。",
+      "exercise": {
+        "id": "pointer-value",
+        "prompt": "执行 int value = 42; int *p = &value; *p = 43; 后，value 的值是多少？",
+        "options": ["42", "43", "指针地址"],
+        "answer": 1,
+        "explanation": "*p 访问的是 value 本身，给 *p 赋值就等价于修改 value。"
+      }
+    },
+    {
+      "id": "arrays-pointers",
+      "title": "数组、指针运算与边界",
+      "text": "数组由连续的同类型元素组成。表达式 a[i] 的含义与 *(a + i) 相同，但这不代表数组和指针完全相同：数组有固定大小，作为表达式时通常转换为指向首元素的指针。指针加 1 会前进一个元素的大小，而不是一个字节。指针只能在同一个数组对象内部或刚好越过末元素的位置进行比较和运算。越过边界后再读写会产生未定义行为，这是嵌入式程序中内存破坏的常见来源。",
+      "example": "int samples[3] = {10, 20, 30};\nint *p = samples;\nfor (int i = 0; i < 3; ++i) {\n    printf(\"%d\\n\", *(p + i));\n}",
+      "note": "循环条件必须是 i < 3。p + 3 可以作为数组末尾的边界指针存在，但不能解引用。",
+      "exercise": {
+        "id": "array-bound",
+        "prompt": "数组 int a[4] 中，最后一个有效元素的下标是？",
+        "options": ["3", "4", "5"],
+        "answer": 0,
+        "explanation": "数组下标从 0 开始，4 个元素的有效下标是 0、1、2、3。"
+      }
+    },
+    {
+      "id": "strings",
+      "title": "字符数组与字符串终止符",
+      "text": "C 没有独立的字符串对象。字符串通常是一段以 '\\0' 结尾的 char 数组。字符数组保存文本时必须为终止符预留空间，例如 \"abc\" 需要 4 个 char。strlen 统计终止符之前的字符数量，sizeof(char_array) 才能得到整个数组的字节数。把一个字符串复制到容量不足的数组中会覆盖相邻内存；把没有终止符的数组交给 printf(\"%s\") 会继续读取未知位置，直到偶然遇到零字节。",
+      "example": "char name[8] = \"sensor\";\nprintf(\"%s\\n\", name);\n/* name 中实际包含 s e n s o r \\0 */",
+      "note": "数组容量 8，大于字符串字符数 6 加终止符 1，因此还剩一个空位。",
+      "exercise": {
+        "id": "string-size",
+        "prompt": "保存字符串 \"abc\" 至少需要多少个 char 元素？",
+        "options": ["3", "4", "8"],
+        "answer": 1,
+        "explanation": "三个可见字符后还需要一个 '\\0' 终止符，因此至少需要 4 个元素。"
+      }
+    },
+    {
+      "id": "pointer-parameters",
+      "title": "指针参数与输出参数",
+      "text": "C 的参数默认按值传递。函数收到的是实参值的副本，直接修改形参不会改变调用者的变量。要让函数修改调用者的对象，可以传入对象地址，并在函数中解引用指针。指针参数要明确是否允许为空、指向多少个元素以及函数是否会保存该地址。对输入缓冲区使用 const 指针，可以表达函数只读不写的约束。",
+      "example": "void swap_int(int *a, int *b) {\n    int temp = *a;\n    *a = *b;\n    *b = temp;\n}",
+      "note": "调用 swap_int(&left, &right) 时，函数获得的是两个变量的地址，因此可以修改调用者的对象。",
+      "exercise": {
+        "id": "parameter-mode",
+        "prompt": "若函数要修改调用者的 int 变量，应传入什么？",
+        "options": ["变量的值", "变量的地址", "变量名字符串"],
+        "answer": 1,
+        "explanation": "C 按值传参，传入地址并解引用才能修改调用者对象。"
+      }
+    },
+    {
+      "id": "structs-unions",
+      "title": "结构体、联合体与数据建模",
+      "text": "结构体把不同类型的字段组合成一个对象，适合表达传感器样本、协议头和设备状态。字段在内存中通常按声明顺序排列，但编译器可能插入填充字节以满足对齐要求。联合体的所有成员共享同一段存储，适合在明确知道表示方式时查看同一组字节的不同解释，但不能把它当成无条件安全的类型转换。对外部协议或文件格式进行序列化时，应显式处理字段宽度、字节序和填充。",
+      "example": "struct sample {\n    uint16_t value;\n    uint32_t timestamp;\n};\nstruct sample item = { .value = 100, .timestamp = 20 };",
+      "note": "初始化器使用字段名可以减少字段顺序变化带来的错误。协议发送前不要直接把整个结构体当作字节流，除非已经明确处理了填充和字节序。",
+      "exercise": {
+        "id": "struct-purpose",
+        "prompt": "结构体最适合解决哪类问题？",
+        "options": ["把相关字段组合成一个对象", "自动分配所有堆内存", "替代所有函数"],
+        "answer": 0,
+        "explanation": "结构体用于把有关系的字段组织成一个具有明确含义的数据对象。"
+      }
+    },
+    {
+      "id": "storage-lifetime",
+      "title": "作用域、存储期与链接属性",
+      "text": "作用域决定名字在哪里可见，存储期决定对象何时存在，链接属性决定不同翻译单元中的同名标识符是否指向同一个实体。函数内部的普通局部变量通常具有自动存储期，离开函数后生命周期结束。static 局部变量仍有静态存储期，但名字只在函数内部可见。文件作用域的 static 函数或变量只在当前翻译单元可见，适合隐藏模块内部实现。不要返回局部变量的地址，因为对象离开函数后已经不存在。",
+      "example": "int next_id(void) {\n    static int id = 0;\n    return ++id;\n}\n/* id 在多次调用之间保留值，但函数外不可见 */",
+      "note": "static 的含义取决于位置：函数内部强调生命周期，文件作用域强调内部链接。",
+      "exercise": {
+        "id": "local-address",
+        "prompt": "函数返回局部变量地址为什么危险？",
+        "options": ["局部变量离开函数后生命周期结束", "地址一定是 0", "编译器不允许使用指针"],
+        "answer": 0,
+        "explanation": "返回后局部对象已不存在，指针成为悬空指针。"
+      }
+    },
+    {
+      "id": "dynamic-memory",
+      "title": "动态内存、所有权与释放",
+      "text": "malloc 返回一块未初始化的内存，calloc 返回清零的内存，realloc 可能移动原有内容。每一次成功分配都必须有清晰的所有者，负责在最后一次使用后释放。释放后不能继续读写，也不能再次释放同一地址。嵌入式系统常因堆大小不可预测、碎片和实时性要求而限制动态内存，但理解所有权仍然重要：即使改用静态缓冲区或内存池，也要明确谁可以写、何时归还。",
+      "example": "int *buffer = malloc(4 * sizeof *buffer);\nif (buffer == NULL) {\n    return -1;\n}\n/* 使用 buffer */\nfree(buffer);\nbuffer = NULL;",
+      "note": "sizeof *buffer 比写 sizeof(int) 更不容易在类型修改时出错。free 后把指针置空只能避免当前变量误用，不能修复其他副本指针。",
+      "exercise": {
+        "id": "free-order",
+        "prompt": "动态内存使用结束后最重要的动作是什么？",
+        "options": ["继续读取几次", "由明确的所有者释放", "把指针转换成 int"],
+        "answer": 1,
+        "explanation": "释放责任必须明确，否则会产生内存泄漏；释放后不得继续访问。"
+      }
+    },
+    {
+      "id": "function-pointers",
+      "title": "函数指针、回调与表驱动",
+      "text": "函数指针保存函数入口的地址，可以把行为作为参数传递。回调常用于驱动事件、协议解析和测试替身。函数指针的签名必须匹配，包括返回类型和参数类型。表驱动设计把命令码、状态或事件映射到函数指针数组，减少很长的 if 或 switch，但仍要检查索引范围，不能把外部输入直接当数组下标。",
+      "example": "typedef int (*handler_fn)(const char *line);\nint handle_ping(const char *line) { (void)line; return 0; }\nhandler_fn handler = handle_ping;\nint status = handler(\"ping\");",
+      "note": "typedef 让复杂的函数指针类型更容易阅读。回调所需的上下文通常还要通过额外的 void * 参数传入。",
+      "exercise": {
+        "id": "callback",
+        "prompt": "回调函数最常见的作用是什么？",
+        "options": ["把行为作为参数交给另一个模块", "自动扩大数组", "替代编译器"],
+        "answer": 0,
+        "explanation": "回调把可替换的行为交给调用方或驱动框架，从而降低模块耦合。"
+      }
+    },
+    {
+      "id": "ring-buffer",
+      "title": "环形缓冲区",
+      "text": "环形缓冲区用固定数组保存一段连续的数据流，常用于串口接收。读写位置通常用两个索引表示，索引到达容量后回到 0。实现时必须区分空和满：一种做法是保留一个空槽，另一种做法是额外保存元素数量。不要让写入覆盖尚未读取的数据，除非接口明确采用丢旧数据策略。若生产者和消费者位于不同中断或线程，还需要讨论原子性、内存可见性和临界区。",
+      "example": "struct ring {\n    uint8_t data[8];\n    size_t head;\n    size_t tail;\n};\n/* head 指向下一次写入位置，tail 指向下一次读取位置 */",
+      "note": "固定容量是嵌入式系统的优点：内存使用可预测，但满载时必须有明确的错误策略。",
+      "exercise": {
+        "id": "ring-empty",
+        "prompt": "环形缓冲区中 head 与 tail 相等通常表示什么？",
+        "options": ["缓冲区为空", "缓冲区一定已满", "程序已经崩溃"],
+        "answer": 0,
+        "explanation": "常见实现把 head == tail 定义为空；满的判断需要额外规则。"
+      }
+    },
+    {
+      "id": "memory-debug",
+      "title": "内存错误的排查方法",
+      "text": "遇到崩溃时先记录复现输入、错误位置和最近一次成功日志，再建立最小复现。越界常表现为某个无关变量被改写；悬空指针可能只在优化或特定时序下出现；未初始化读取可能每次得到不同结果。排查时可以缩小数组、在边界加断言、打印地址和长度、使用调试器观察写入点，并在主机环境用 AddressSanitizer 等工具辅助。工具报告是线索，不替代对生命周期和所有权的推理。",
+      "example": "assert(index < capacity);\nassert(buffer != NULL);\nif (length > capacity - index) {\n    return ERROR_TOO_LARGE;\n}",
+      "note": "边界检查应避免 index + length 溢出，因此常写成 length > capacity - index。",
+      "exercise": {
+        "id": "boundary-check",
+        "prompt": "为什么边界判断常写成 length > capacity - index？",
+        "options": ["避免 index + length 先发生整数溢出", "让程序更慢", "因为 C 不支持加法"],
+        "answer": 0,
+        "explanation": "先做减法可以在 index 已经合法时避免 index + length 溢出造成错误判断。"
+      }
+    }
+  ]
+}

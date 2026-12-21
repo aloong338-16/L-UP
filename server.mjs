@@ -1,7 +1,7 @@
 import { createServer } from 'node:http';
 import { existsSync, mkdirSync, readFileSync, realpathSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
-import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path';
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { createAI } from './ai.mjs';
 import { createWeb } from './web.mjs';
 import { generations } from './generation.mjs';
@@ -12,7 +12,7 @@ import { pdfLimits } from './public/pdf-scope.js';
 import {
   changeRoute, deleteCourse, listCourses, notesExport, openLibrary, organize, pdfFigure, Problem, publish, removeBookmark,
   reviewDue, reviewHistory, reviewItems, routeLibrary, routeStudy, save, saveNote, setBookmark, study, submit,
-  submitReview, deleteNote
+  submitReview, deleteNote, routesExport, routesImport
 } from './library.mjs';
 
 const root = import.meta.dirname;
@@ -78,6 +78,25 @@ function pathsFor(testDir) {
   return [normal, experience];
 }
 
+function storageMessage(error) {
+  if (['EACCES', 'EPERM', 'ERR_ACCESS_DENIED'].includes(error?.code)) {
+    return '本地服务没有学习库目录的访问权限。请用当前账户重新启动 L-UP。';
+  }
+  if (error?.code === 'ENOSPC') return '本地磁盘空间不足，腾出空间后再试。';
+  if (error?.code !== 'ERR_SQLITE_ERROR' || !Number.isInteger(error.errcode)) return;
+  switch (error.errcode & 0xff) {
+    case 5: // SQLITE_BUSY
+    case 6: // SQLITE_LOCKED
+      return '学习库正被另一个操作或服务占用。请等当前操作结束，或关闭多余的 L-UP 服务后重试。';
+    case 8: // SQLITE_READONLY
+      return '学习库或其目录不可写。请用有写入权限的账户启动 L-UP 后重试。';
+    case 13: // SQLITE_FULL
+      return '本地磁盘空间不足，腾出空间后再试。';
+    case 14: // SQLITE_CANTOPEN
+      return '无法打开学习库。请检查数据目录和当前账户的读写权限。';
+  }
+}
+
 async function readJSON(req, limit = 16384) {
   if (req.headers['content-type']?.split(';')[0] !== 'application/json') {
     throw new Problem(415, '需要 JSON');
@@ -110,7 +129,7 @@ export function createApp({ testDir, testing = false, mock, webMock, codeRunner 
       const file = join(dir, 'library.sqlite');
       if (canonical(file) !== file) throw new Error('学习库路径被重定向');
       mkdirSync(dir, { recursive: true, mode: 0o700 });
-      libraries.set(isDemo, openLibrary(file, isDemo));
+      libraries.set(isDemo, openLibrary(file, isDemo, { seed: !isDemo && testDir === undefined }));
     }
     return libraries.get(isDemo);
   }
@@ -192,6 +211,17 @@ export function createApp({ testDir, testing = false, mock, webMock, codeRunner 
         const body = await readJSON(req, packLimit + 64 * 1024);
         return json(200, transfer.import(library(false), body));
       }
+      if (req.method === 'GET' && req.url === '/api/learning-records/export') {
+        return json(200, transfer.recordsDownload(library(false)));
+      }
+      if (req.method === 'POST' && req.url === '/api/learning-records/preview') {
+        const body = await readJSON(req, packLimit);
+        return json(200, transfer.recordsPreview(library(false), body));
+      }
+      if (req.method === 'POST' && req.url === '/api/learning-records/import') {
+        const body = await readJSON(req, packLimit + 64 * 1024);
+        return json(200, transfer.recordsImport(library(false), body));
+      }
       const deletion = /^\/api\/courses\/([\w-]{1,64})$/.exec(req.url);
       if (req.method === 'DELETE' && deletion) {
         const body = await readJSON(req, 1024 * 1024);
@@ -207,6 +237,13 @@ export function createApp({ testDir, testing = false, mock, webMock, codeRunner 
           return json(id ? 200 : 201, changeRoute(library(false), id, body, req.method));
         }
         throw new Problem(405, '请求方法无效');
+      }
+      if (req.method === 'GET' && req.url === '/api/routes/export') {
+        return json(200, routesExport(library(false)));
+      }
+      if (req.method === 'POST' && req.url === '/api/routes/import') {
+        const body = await readJSON(req, 128 * 1024);
+        return json(200, routesImport(library(false), body));
       }
       if (req.method === 'GET' && req.url === '/api/organize') {
         return json(200, organize(library(false)));
@@ -247,20 +284,26 @@ export function createApp({ testDir, testing = false, mock, webMock, codeRunner 
         if (req.method === 'DELETE') return json(200, removeBookmark(library(false), bookmarks[1], body));
         throw new Problem(405, '请求方法无效');
       }
-      const practice = /^\/api\/versions\/([\w-]{1,64})\/code\/([\w-]{1,64})\/(sample|judge)$/.exec(req.url);
-      if (req.method === 'POST' && practice) {
-        const body = await readJSON(req, 4096);
+      const practice = /^\/api\/versions\/([\w-]{1,64})\/code\/([\w-]{1,64})\/(sample|judge|run)$/.exec(req.url);
+      const playground = req.url === '/api/code/playground';
+      if (req.method === 'POST' && (practice || playground)) {
+        const body = await readJSON(req, playground ? 256 * 1024 : practice[3] === 'run' ? 100 * 1024 : 4096);
         const controller = new AbortController();
         const disconnect = () => controller.abort();
         res.once('close', disconnect);
         try {
           if (res.destroyed) disconnect();
-          const result = await code.execute(library(false), ...practice.slice(1), body, controller.signal);
+          const result = playground ? await code.executeFree(body, controller.signal) :
+            await code.execute(library(false), ...practice.slice(1), body, controller.signal);
           if (!res.destroyed) return json(200, result);
           return;
         } finally {
           res.off('close', disconnect);
         }
+      }
+      if (req.method === 'GET' && req.url === '/api/code/status') {
+        const languages = code.languages();
+        return json(200, { available: languages.includes('c'), languages });
       }
       const match = /^\/api(\/demo)?\/(courses|versions\/([\w-]+)\/(study|progress|drafts\/[\w-]+|self\/[\w-]+|attempts\/[\w-]+))$/.exec(req.url);
       if (!match) throw new Problem(404, '找不到资源');
@@ -287,7 +330,10 @@ export function createApp({ testDir, testing = false, mock, webMock, codeRunner 
     } catch (error) {
       if (res.destroyed) return;
       if (error instanceof Problem) json(error.status, { message: error.message, current: error.current });
-      else json(500, { message: '本地服务读写失败，请检查存储空间或目录权限' });
+      else {
+        const message = storageMessage(error);
+        json(message ? 503 : 500, { message: message ?? '本地服务处理失败，请重试。若仍然失败，请记录出错的操作。' });
+      }
     }
   });
   server.on('close', () => {
@@ -297,7 +343,8 @@ export function createApp({ testDir, testing = false, mock, webMock, codeRunner 
 }
 
 if (import.meta.main) {
-  const server = createApp({ codeRunner: openCWasmCandidate(root) });
+  const runnerRoot = process.env.LUP_C_RUNNER_ROOT ? resolve(process.env.LUP_C_RUNNER_ROOT) : root;
+  const server = createApp({ codeRunner: openCWasmCandidate(runnerRoot) });
   const port = Number(process.env.PORT || 4310);
   server.once('error', error => {
     if (error.code === 'EADDRINUSE') {

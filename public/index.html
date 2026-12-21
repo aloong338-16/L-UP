@@ -16,6 +16,7 @@
   <dialog id="web-dialog" aria-labelledby="web-title"></dialog>
   <dialog id="route-dialog" aria-labelledby="route-title"></dialog>
   <dialog id="course-transfer" aria-labelledby="transfer-title"></dialog>
+  <dialog id="learning-transfer" aria-labelledby="learning-transfer-title"></dialog>
   <dialog id="deletion" aria-labelledby="delete-title" aria-describedby="delete-warning">
     <div class="dialog-bar"><h2 id="delete-title">删除课程</h2></div>
     <div class="editor">
@@ -119,9 +120,10 @@
           <select name="exerciseType">
             <option value="choice">单选题</option>
             <option value="open">开放题（自评）</option>
-            <option value="code">编程题（仅保存草稿）</option>
+            <option value="code">编程题</option>
           </select>
         </label>
+        <label>题目<input name="prompt" maxlength="1000"></label>
         <fieldset class="open-fields" hidden disabled>
           <label>评分要点<textarea name="rubric" rows="3" maxlength="5000"></textarea></label>
         </fieldset>
@@ -129,8 +131,21 @@
           <label>编程语言
             <select name="language" required><option value="">请选择</option></select>
           </label>
+          <label class="case-toggle" hidden><input type="checkbox" name="autoJudge" disabled>启用自动判题</label>
+          <fieldset class="case-fields" hidden disabled>
+            <p class="case-hint">输入和预期输出各最多 2 KiB，可留空；判题保留空格和换行。</p>
+            <fieldset class="case-group" data-case-group="samples">
+              <legend>公开样例</legend>
+              <div class="case-list"></div>
+              <button type="button" class="secondary" data-case-add><i data-lucide="plus"></i>添加公开样例</button>
+            </fieldset>
+            <fieldset class="case-group" data-case-group="hidden">
+              <legend>隐藏用例</legend>
+              <div class="case-list"></div>
+              <button type="button" class="secondary" data-case-add><i data-lucide="plus"></i>添加隐藏用例</button>
+            </fieldset>
+          </fieldset>
         </fieldset>
-        <label>题目<input name="prompt" maxlength="1000"></label>
         <fieldset class="choice-fields">
           <label>选项（每行一项，共 2 至 8 项）<textarea name="options" rows="3"></textarea></label>
           <label>正确选项
@@ -140,6 +155,18 @@
         </fieldset>
       </details>
     </fieldset>
+  </template>
+  <template id="code-case-template">
+    <div class="case-row" role="group">
+      <div class="case-row-header">
+        <span class="case-title"></span>
+        <button type="button" data-case-remove><i data-lucide="trash-2"></i></button>
+      </div>
+      <div class="pair">
+        <label>标准输入<textarea data-case-input rows="2" spellcheck="false"></textarea></label>
+        <label>预期标准输出<textarea data-case-output rows="2" spellcheck="false"></textarea></label>
+      </div>
+    </div>
   </template>
 </body>
 </html>

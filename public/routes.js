@@ -1,4 +1,5 @@
 import { escape, icon, request } from './shared.js';
+import { exportRoutes, openRouteImport } from './transfer.js';
 
 const dialog = document.querySelector('#route-dialog');
 const completed = route => route.next === -1 ? route.steps.length : route.next;
@@ -44,7 +45,11 @@ export function renderRoutes(page, catalog, id, notice, navigate) {
   document.title = 'L-UP · 学习路线';
   page.innerHTML = `
     <div class="heading"><h1>学习路线</h1>
-      ${courses.length ? `<button class="primary" data-action="create">${icon('plus')}新建路线</button>` : ''}
+      <div class="route-tools">
+        ${routes.length ? `<button data-route-export>${icon('download')}导出路线</button>` : ''}
+        ${courses.length ? `<button data-route-import>${icon('file-up')}导入路线</button>
+          <button class="primary" data-action="create">${icon('plus')}新建路线</button>` : ''}
+      </div>
     </div>
     ${notice ? `<div class="notice" role="status">${icon('circle-check')}${escape(notice)}</div>` : ''}
     ${!selected ? `<section class="empty route-empty">${icon('route')}
@@ -61,6 +66,9 @@ export function renderRoutes(page, catalog, id, notice, navigate) {
   for (const button of page.querySelectorAll('[data-action]')) {
     button.onclick = () => openDialog(button.dataset.action, selected, byId, navigate);
   }
+  page.querySelector('[data-route-export]')?.addEventListener('click', event => exportRoutes(event.currentTarget));
+  page.querySelector('[data-route-import]')?.addEventListener('click', () =>
+    openRouteImport(notice => navigate(`routes/${routeId ?? ''}`, false, notice)));
 }
 
 function editSteps(form, courses, steps) {
